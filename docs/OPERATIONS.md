@@ -134,7 +134,7 @@ in place, and rerunning the command is safe. Deploy the
 
 Values are per-isolate aggregates for reconciliation against
 Cloudflare's own usage record, which remains authoritative (see
-`COST.md` and `OPERATIONS-VISIBILITY.md`).
+`COST.md`).
 
 ## Local development
 

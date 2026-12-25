@@ -5,9 +5,9 @@ Two surfaces share one mailbox store:
 - the **native contract** — the station's own protocol-neutral
   Reserve → Submit → Claim → Settle over fixed opaque binary fields.
   It is complete on its own and needs no compatibility listener.
-- the **LicoArc mailbox listener** — the `licoarc.mailbox.v1` WebSocket
-  binding owned by `plugin-licoarc-mailbox`. It is exactly one protocol
-  line, with no negotiation and no translation.
+- the **Cordinary mailbox listener** — the `licoarc.mailbox.v1` WebSocket
+  binding (formerly LicoArc) owned by `plugin-licoarc-mailbox`. It is
+  exactly one protocol line, with no negotiation and no translation.
 
 Every authenticated surface admits the same credential:
 
@@ -86,7 +86,7 @@ operation until a verified re-bind records one. Submit stays open
 cross-transport: any admitted caller may send to any receivable
 mailbox.
 
-## LicoArc mailbox listener
+## Cordinary mailbox listener
 
 Carrier: `wss://<station>/v1/mailbox`, TLS 1.3, HTTP/1.1 Upgrade.
 Required request headers: `Upgrade: websocket`,

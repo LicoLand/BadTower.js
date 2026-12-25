@@ -17,7 +17,7 @@ application, an identity system, or a protocol implementation.
 ## Product boundary
 
 1. **Protocol-neutral.** The core accepts fixed opaque fields. It does
-   not parse LicoArc, A2A, MCP, agent cards, JSON-RPC, CBOR, identities,
+   not parse Cordinary (formerly LicoArc), JSON-RPC, CBOR, identities,
    or application content. Compatibility listeners are separately
    packaged plugins that drive the native contract through the core's
    published API.
@@ -43,13 +43,11 @@ application, an identity system, or a protocol implementation.
    admission credential binds it. Credentials are minted offline by the
    operator; the only operator endpoint is revocation.
 7. **Plugin isolation.** Station Core never discovers, loads, executes,
-   or supervises plugin code. A deployment supervisor owns separately
-   packaged plugin processes. Starting, stopping, exhausting,
-   upgrading, rolling back or retiring one plugin must not alter native
-   Station behavior or another plugin. In this repository
-   `apps/station` is the build-time composition of the core and the
-   selected LicoArc listener; it is not a plugin host. A future
-   deployment supervisor may run the same plugin as a separate process.
+   or supervises plugin code. Starting, stopping, exhausting, upgrading,
+   rolling back or retiring one plugin must not alter native Station
+   behavior or another plugin. In this repository `apps/station` is the
+   build-time composition of the core and the `licoarc.mailbox.v1`
+   compatibility listener; it is not a plugin host.
 
 ## Non-goals
 
@@ -57,7 +55,7 @@ BadTower.js is not:
 
 - an identity provider, key custodian, trust authority, or approval
   service;
-- an endpoint client, a LicoArc implementation, or the owner of any
+- an endpoint client, a Cordinary implementation, or the owner of any
   protocol's semantics, identifiers, negotiation, wire, lifecycle or
   conformance;
 - a content store, search index, address book, contact directory, or
@@ -65,9 +63,7 @@ BadTower.js is not:
   not an identity;
 - a hosted service with an availability target, a support contract, or
   a published compatibility matrix beyond what this repository states;
-- a cluster, a plugin host, or a general compute platform. Cluster and
-  plugin-host scaffolding are later stages and are not implied by this
-  product definition.
+- a cluster, a plugin host, or a general compute platform.
 
 ## Product surfaces
 
@@ -75,8 +71,8 @@ BadTower.js is not:
 | --- | --- | --- |
 | Native HTTP contract (`/v1/native/…`) | `packages/station-core` | Reserve, Submit, Claim, Settle, capacity and contract version |
 | Revocation (`POST /v1/revoke`) | `packages/station-core` + Worker edge | Operator-verified mailbox destruction |
-| Compatibility listeners | A plugin package | One exact protocol binding over the native contract |
-| Deployable Worker | `apps/station` | The only composition of core and selected plugins |
+| Compatibility listener (`licoarc.mailbox.v1`) | `packages/plugin-licoarc-mailbox` | Cordinary (formerly LicoArc) mailbox WebSocket binding over the native contract |
+| Deployable Worker | `apps/station` | The only composition of core and the compatibility listener |
 | Operator CLI | `scripts/station.mjs` | Offline key, invitation, TLS and deploy operations |
 
 ## Success criteria
@@ -95,9 +91,7 @@ BadTower.js is not:
 
 ## Maturity
 
-The product is pre-1.0. The native contract, the LicoArc mailbox
-listener, the Worker composition, the operator CLI and the test suite
-exist. A2A and MCP compatibility plugins, an offline wake hook, an
-aggregate operations view, clustering, and a published release are
-designs or later stages, not current features. See `STATUS.md` for the
-per-dimension state.
+The product is pre-1.0. This repository provides the native contract,
+the Cordinary (`licoarc.mailbox.v1`) mailbox listener, the Worker
+composition, the operator CLI, aggregate cost metrics, and the test
+suite. See `STATUS.md` for per-dimension facts.
