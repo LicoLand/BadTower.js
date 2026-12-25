@@ -10,8 +10,8 @@ that defines them.
 
 | Owner | Owns | Does not own |
 | --- | --- | --- |
-| **LicoArc** | Protocol semantics, identifiers, negotiation, wire, lifecycle, conformance | BadTower adapters, fixtures, packages, tests, releases, support, operation |
-| **LicoUp** | Endpoint keys, Provider selection, decryption, plaintext, trust, approval, local effects, final effect evidence, client experience | Station storage, routing, admission, revocation |
+| **Cordinary** | Protocol semantics, identifiers, negotiation, wire, lifecycle, conformance | BadTower adapters, fixtures, packages, tests, releases, support, operation |
+| **Lico** | Endpoint keys, Provider selection, decryption, plaintext, trust, approval, local effects, final effect evidence, client experience | Station storage, routing, admission, revocation |
 | **BadTower.js** | One protocol-neutral Station: native contract, mailbox store, health, capacity, graceful shutdown, bounded state, recovery, privacy-minimal operation evidence | Protocol semantics, endpoint trust, application identity, client behavior |
 | **Compatibility plugin** | Its listener, exact protocol binding, configuration, bounded state and resources, evidence, artifact, tests, release, support, retirement | Core tables, another plugin's state, protocol translation |
 | **Deployment supervisor** | Starting, stopping, upgrading, rolling back and isolating separately packaged plugin processes | Native contract semantics, mailbox state ownership |
@@ -37,7 +37,7 @@ identity and does not publish a directory of them.
 
 **Subject** — one fixed-size opaque identifier supplied by the caller at
 Reserve. The core does not know it is an Ed25519 key or anything else; it
-only refuses a different subject later. The LicoArc listener supplies the
+only refuses a different subject later. The Cordinary listener supplies the
 verified device key as the subject.
 
 **Admission credential** — `btm1.<base64url>`: mailbox id, a `notAfter`
@@ -95,14 +95,13 @@ owns one exact protocol binding and drives the core store/native contract
 through the published core API. It may translate between its protocol and
 opaque packets; Station Core must not. It owns its listener,
 configuration, bounded state, evidence, tests, release and retirement. In
-this repository the LicoArc listener is composed into the Worker by
-`apps/station`; a future deployment supervisor may run the same plugin as
-a separate process.
+this repository the Cordinary listener is composed into the Worker by
+`apps/station`.
 
 **Protocol Line** — one explicitly selected, immutable version and
 profile of a protocol, including its binding. A plugin implements one
 Line; it does not negotiate across Lines or translate between protocols.
-The LicoArc plugin's Line is `licoarc.mailbox.v1`.
+The Cordinary plugin's Line is `cordinary.mailbox.v1`.
 
 **Protocol-neutral core** — `packages/station-core`. It never imports,
 loads or executes plugin code, never stores protocol descriptors or
@@ -119,17 +118,9 @@ process lifecycle. BadTower.js does not ship one in this repository;
 
 ## Protocol and application terms
 
-**LicoArc** — the protocol whose `licoarc.mailbox.v1` listener is the one
-compatibility plugin currently implemented. LicoArc owns its semantics;
-BadTower owns only the mailbox carriage.
-
-**A2A** — Agent2Agent, a protocol for communication between opaque agentic
-applications. An A2A compatibility plugin is a design in this repository,
-not an implementation. See `PLUGIN-A2A.md`.
-
-**MCP** — Model Context Protocol, a JSON-RPC protocol between hosts,
-clients and servers. An MCP compatibility plugin is a design in this
-repository, not an implementation. See `PLUGIN-MCP.md`.
+**Cordinary** — the protocol whose `cordinary.mailbox.v1`
+listener is the compatibility plugin implemented in this repository.
+Cordinary owns its semantics; BadTower owns only the mailbox carriage.
 
 **Endpoint** — the client-side party that holds keys, decrypts, decides
 trust and performs effects. The Station never becomes an endpoint.
@@ -147,7 +138,6 @@ endpoint decryption. The Station must never require it.
 - An email address, contact, account, or user model.
 - A protocol version negotiation algorithm beyond a plugin's pinned Line.
 - A trust, approval, or key-recovery model for endpoints.
-- A cluster consistency, fencing, failover, RPO or RTO model. Clustering
-  is a later stage with its own gate.
+- A cluster consistency, fencing, failover, RPO or RTO model.
 - A hosted-service SLA, support contract, or compatibility guarantee
-  beyond the documented checks and the pinned plugin Lines.
+  beyond the documented checks and the `cordinary.mailbox.v1` listener.

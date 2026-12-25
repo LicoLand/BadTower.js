@@ -1,7 +1,7 @@
 /**
  * Composition proof: the deployable Worker wires station-core and the
- * licoarc.mailbox.v1 listener into one mailbox. A native client can
- * submit a packet that a LicoArc socket then receives, and a LicoArc
+ * cordinary.mailbox.v1 listener into one mailbox. A native client can
+ * submit a packet that a Cordinary socket then receives, and a Cordinary
  * client can submit one that a native client claims and settles — one
  * store, two surfaces.
  */
@@ -12,10 +12,10 @@ import {
   decodeStationFrame,
   encodeClientFrame,
   type StationFrame,
-} from "@badtower/plugin-licoarc-mailbox";
+} from "@badtower/plugin-cordinary-mailbox";
 
 const stationKey = () => Buffer.from(env.BADTOWER_STATION_KEY, "base64url");
-const HELLO_CONTEXT = Buffer.from("licoarc-mailbox-hello-v1");
+const HELLO_CONTEXT = Buffer.from("cordinary-mailbox-hello-v1");
 
 function invite(mailboxId: Buffer): string {
   const notAfter = Buffer.alloc(8);
@@ -61,7 +61,7 @@ async function wsReady(mailboxId: Buffer) {
   const response = await SELF.fetch("https://station.test/v1/mailbox", {
     headers: {
       Upgrade: "websocket",
-      "Sec-WebSocket-Protocol": "licoarc.mailbox.v1",
+      "Sec-WebSocket-Protocol": "cordinary.mailbox.v1",
       ...bearer(mailboxId),
     },
   });
@@ -128,7 +128,7 @@ describe("core + plugin composition", () => {
     );
   });
 
-  it("delivers a native client's packet to the LicoArc socket and drains after ACK", async () => {
+  it("delivers a native client's packet to the Cordinary socket and drains after ACK", async () => {
     const mailboxId = randomBytes(16);
     const receiver = await wsReady(mailboxId);
     const packet = randomBytes(48);
@@ -186,7 +186,7 @@ describe("core + plugin composition", () => {
     receiver.ws.close();
   });
 
-  it("lets a native client claim and settle a packet sent over the LicoArc socket", async () => {
+  it("lets a native client claim and settle a packet sent over the Cordinary socket", async () => {
     const mailboxId = randomBytes(16);
     // Bind the receiving mailbox natively; its recipient surface then
     // stays native. The mailbox must exist for submit to accept.

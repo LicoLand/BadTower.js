@@ -4,7 +4,7 @@ The root `package.json` `version` is the only release version a human
 chooses. Everything else is derived or checked:
 
 - `packages/station-core/package.json`
-- `packages/plugin-licoarc-mailbox/package.json`
+- `packages/plugin-cordinary-mailbox/package.json`
 - `apps/station/package.json`
 - `package-lock.json` (root and each workspace entry)
 - the newest `## [<version>]` heading in `CHANGELOG.md`

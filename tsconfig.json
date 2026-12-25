@@ -21,7 +21,7 @@
   },
   "include": [
     "packages/station-core/src",
-    "packages/plugin-licoarc-mailbox/src",
+    "packages/plugin-cordinary-mailbox/src",
     "apps/station/src",
     "apps/station/worker-configuration.d.ts",
     "test/harness"

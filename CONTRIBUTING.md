@@ -14,7 +14,7 @@ npm ci
 npm run test
 ```
 
-`npm run test` runs the vitest suite: the Workers-runtime LicoArc
+`npm run test` runs the vitest suite: the Workers-runtime Cordinary
 protocol and composition tests, the core-only native-contract tests
 against `test/harness/`, the source-boundary checks, and the Node
 ops-script checks. `npm run check` adds strict TypeScript checks,
@@ -26,7 +26,7 @@ deployment dry run without publishing anything.
 - `packages/station-core` — protocol-neutral core: admission
   credentials (`btm1`/`btr1` HMAC), the per-mailbox store, the native
   `/v1/native/…` HTTP binding.
-- `packages/plugin-licoarc-mailbox` — the `licoarc.mailbox.v1`
+- `packages/plugin-cordinary-mailbox` — the `cordinary.mailbox.v1`
   listener: `/v1/mailbox`, subprotocol check, canonical CBOR frames,
   Ed25519 handshake, close codes.
 - `apps/station` — the deployable Worker and the composed `Mailbox`

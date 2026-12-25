@@ -6,12 +6,12 @@ import {
   encodeClientFrame,
   encodeStationFrame,
   type StationFrame,
-} from "@badtower/plugin-licoarc-mailbox";
+} from "@badtower/plugin-cordinary-mailbox";
 
 // The test station key is minted per run by vitest.config.mts and bound
 // into the worker; the suite reads it back out of the environment.
 const stationKey = () => Buffer.from(env.BADTOWER_STATION_KEY, "base64url");
-const HELLO_CONTEXT = Buffer.from("licoarc-mailbox-hello-v1");
+const HELLO_CONTEXT = Buffer.from("cordinary-mailbox-hello-v1");
 
 function b64url(bytes: Buffer | Uint8Array): string {
   return Buffer.from(bytes).toString("base64url");
@@ -78,12 +78,12 @@ async function connect(token: string) {
   const response = await SELF.fetch("https://station.test/v1/mailbox", {
     headers: {
       Upgrade: "websocket",
-      "Sec-WebSocket-Protocol": "licoarc.mailbox.v1",
+      "Sec-WebSocket-Protocol": "cordinary.mailbox.v1",
       Authorization: `Bearer ${token}`,
     },
   });
   if (response.status !== 101) return { status: response.status } as const;
-  expect(response.headers.get("Sec-WebSocket-Protocol")).toBe("licoarc.mailbox.v1");
+  expect(response.headers.get("Sec-WebSocket-Protocol")).toBe("cordinary.mailbox.v1");
   const ws = response.webSocket!;
   const events = wsClient();
   ws.addEventListener("message", (event) => {
@@ -133,7 +133,7 @@ describe("station edge", () => {
   });
 
   it("rejects forged, malformed and wrong-length credentials", async () => {
-    const upgrade = { Upgrade: "websocket", "Sec-WebSocket-Protocol": "licoarc.mailbox.v1" };
+    const upgrade = { Upgrade: "websocket", "Sec-WebSocket-Protocol": "cordinary.mailbox.v1" };
     const cases = [
       `btm1.${b64url(randomBytes(56))}`,
       "btm1.!!!",
@@ -158,7 +158,7 @@ describe("station edge", () => {
   it("requires the websocket upgrade and the subprotocol", async () => {
     const token = invite(randomBytes(16));
     const noUpgrade = await SELF.fetch("https://station.test/v1/mailbox", {
-      headers: { "Sec-WebSocket-Protocol": "licoarc.mailbox.v1", Authorization: `Bearer ${token}` },
+      headers: { "Sec-WebSocket-Protocol": "cordinary.mailbox.v1", Authorization: `Bearer ${token}` },
     });
     expect(noUpgrade.status).toBe(400);
     const noProto = await SELF.fetch("https://station.test/v1/mailbox", {

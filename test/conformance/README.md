@@ -2,10 +2,10 @@
 
 Implementation-neutral contract cases for the native mailbox contract
 (`docs/API.md`, `docs/NATIVE-CONTRACT.md`). Every case is data — a JSON
-document an implementation's own harness drives over HTTP — so the
-TypeScript mainline and the Go implementation share one source of truth
-for contract behavior. The cases say nothing about how the contract is
-implemented; they express requests and expected responses only.
+document a runner drives over HTTP — so contract behavior can be verified
+declaratively against any compatible HTTP runner. The cases say nothing
+about how the contract is implemented; they express requests and expected
+responses only.
 
 `schema` is `badtower-native-conformance/1`. A runner needs a live
 Station deployment (or an in-process equivalent) plus these injected

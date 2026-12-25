@@ -106,7 +106,7 @@ charge. Worker WebSocket messages routed through the Worker do not count
 as Worker requests; the connection itself does. Each `stub.reserve(...)`,
 `stub.submit(...)`, `stub.claim(...)`, `stub.settle(...)`,
 `stub.capacityInfo()` and `stub.revoke()` is an RPC session and therefore
-a DO request — this includes the `licoarc.mailbox.v1` listener's SEND,
+a DO request — this includes the `cordinary.mailbox.v1` listener's SEND,
 which calls `submit` on the target mailbox's stub. The listener's own
 `claim`, `settle`, `reserve` and `hasPending` run as local `MailboxStore`
 calls inside the object's message handler; they are not RPC sessions and
@@ -169,7 +169,7 @@ accounting.
 
 The native `version` route answers a fixed constant at the Worker and
 never opens a mailbox: it contributes zero rows and zero `R_do`, only one
-`R_w`. On the `licoarc.mailbox.v1` socket path the claim, settle,
+`R_w`. On the `cordinary.mailbox.v1` socket path the claim, settle,
 hasPending and initial meta calls are local to the connection's own
 object, so they count here rather than under `R_do`.
 
@@ -272,17 +272,14 @@ per-object limit bind before price does.
 These arithmetic results move with `H`, page growth, packet size, and
 plan; they are examples of applying the formulas, not limits.
 
-## What the implementation must change
+## Implemented cost and capacity controls
 
-Status after the 2026-11-21 batch — items 1, 2 and 4 are implemented;
-the global storage budget remains registered work:
-
-1. **Capacity accounting:** done. Submit inserts inside a transaction
-   and judges the measured post-insert `databaseSize` (row overhead and
-   page growth are real bytes); `SQLITE_FULL` maps to the transient
+1. **Capacity accounting:** Submit inserts inside a transaction and
+   judges the measured post-insert `databaseSize` (row overhead and page
+   growth are real bytes); `SQLITE_FULL` maps to the transient
    `mailbox-full`.
-2. **Cost meters:** done for the cost dimensions. `GET /v1/metrics`
-   exports `badtower_worker_requests_total` (R_w),
+2. **Cost meters:** `GET /v1/metrics` exports
+   `badtower_worker_requests_total` (R_w),
    `badtower_do_requests_total` (R_do), `badtower_do_active_ms_total`
    (T_active), `badtower_ws_messages_total{direction="in"}` (Ws_in),
    `badtower_rows_read_total`/`badtower_rows_written_total` (Rows_r,
@@ -290,9 +287,7 @@ the global storage budget remains registered work:
    `direction` and `plan` — each formula above is recomputable from the
    exported aggregates, modulo the per-isolate caveat noted at the
    route.
-3. **Global storage budget:** enforce a configured budget that keeps
-   claim, settle and revoke available under pressure.
-4. **Plan-aware limits:** done. `BADTOWER_PLAN` selects the explicit
+3. **Plan-aware limits:** `BADTOWER_PLAN` selects the explicit
    Free/Paid ceilings in `PLANS` (the constants mirror this document's
    inputs table); a mailbox capacity above the plan's per-object limit
    refuses to run.
@@ -301,7 +296,7 @@ the global storage budget remains registered work:
 
 - This document does not promise a monthly bill, a free-tier outcome, or
   an invoice match. It records the official inputs and the formulas.
-- It does not add a fixed rate limit or quota; those need the measured
-  basis in `ABUSE-CAPACITY.md`.
+- It does not define fixed rate limits or account-wide quotas; see
+  `ABUSE-CAPACITY.md` for implemented bounds.
 - It does not treat a Station signal as cost evidence. Cloudflare's own
   usage and billing records are authoritative for spend.

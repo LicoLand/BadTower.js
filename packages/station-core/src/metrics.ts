@@ -1,10 +1,9 @@
 /**
- * Aggregate cost meters, per docs/COST.md and
- * docs/OPERATIONS-VISIBILITY.md. Every series is a counter, sum or
- * gauge over a closed label enumeration — `operation`, `direction` and
- * `plan` are the only labels the typed API can emit, so no call site
- * can add a mailbox id, handle, subject, IP address, path, content or
- * address label.
+ * Aggregate cost meters, per docs/COST.md. Every series is a counter,
+ * sum or gauge over a closed label enumeration — `operation`,
+ * `direction` and `plan` are the only labels the typed API can emit, so
+ * no call site can add a mailbox id, handle, subject, IP address, path,
+ * content or address label.
  *
  * The registry is per isolate: a Worker's counters cover the requests
  * that isolate served, and a Durable Object's counters cover the RPCs

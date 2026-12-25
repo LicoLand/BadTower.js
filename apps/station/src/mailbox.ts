@@ -1,7 +1,7 @@
 /**
  * The composed Mailbox durable object: one permanent mailbox per station
  * mailbox id. Storage, queue and ownership semantics live in the core
- * store; the `licoarc.mailbox.v1` listener lives in the plugin session
+ * store; the `cordinary.mailbox.v1` listener lives in the plugin session
  * hosted here. This class is the only place that wires the two together —
  * core never sees a frame, the plugin never sees a table.
  *
@@ -24,13 +24,13 @@ import {
   type StoreMeter,
   type SubmitResult,
 } from "@badtower/station-core";
-import { LicoArcMailbox } from "@badtower/plugin-licoarc-mailbox";
+import { CordinaryMailbox } from "@badtower/plugin-cordinary-mailbox";
 
 const BIND_NOT_AFTER_HEADER = "x-badtower-bind-not-after";
 
 export class Mailbox extends DurableObject<Env> {
   private readonly store: MailboxStore;
-  private readonly licoarc: LicoArcMailbox;
+  private readonly cordinary: CordinaryMailbox;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -50,7 +50,7 @@ export class Mailbox extends DurableObject<Env> {
       capacityBytes: () => resolvePlan(this.env).mailboxCapacityBytes,
       meter,
     });
-    this.licoarc = new LicoArcMailbox({
+    this.cordinary = new CordinaryMailbox({
       ctx,
       store: this.store,
       mailboxId: () => this.mailboxId(),
@@ -94,7 +94,7 @@ export class Mailbox extends DurableObject<Env> {
       // a bound subject still only faces its subject check.
       const notAfter = Number.isFinite(raw) ? raw : 0;
       if (this.store.canBind(notAfter) === "closed") return emptyNoStore(403);
-      return this.licoarc.accept(notAfter);
+      return this.cordinary.accept(notAfter);
     });
   }
 
@@ -105,7 +105,7 @@ export class Mailbox extends DurableObject<Env> {
     const started = Date.now();
     METRICS.wsMessageIn(this.planName());
     try {
-      await this.licoarc.onMessage(ws, message);
+      await this.cordinary.onMessage(ws, message);
     } finally {
       METRICS.doActiveMs("mailbox_ws", this.planName(), Date.now() - started);
     }
@@ -115,7 +115,7 @@ export class Mailbox extends DurableObject<Env> {
   async submit(handle: Uint8Array, body: Uint8Array): Promise<SubmitResult> {
     return this.timed("submit", () => {
       const result = this.store.submit(handle, body);
-      if (result.outcome === "accepted") this.licoarc.notifyStored();
+      if (result.outcome === "accepted") this.cordinary.notifyStored();
       return result;
     });
   }
@@ -148,7 +148,7 @@ export class Mailbox extends DurableObject<Env> {
   async revoke(): Promise<void> {
     return this.timed("revoke", async () => {
       await this.store.revoke();
-      this.licoarc.revoked();
+      this.cordinary.revoked();
     });
   }
 }

@@ -2,7 +2,7 @@
  * Ownership boundary checks: station-core must never reach the plugin or
  * the app, and must never carry listener-specific vocabulary; the plugin
  * may drive the core API but never the app, and must never load a
- * LicoArc checkout. These are source-level invariants, so the test walks
+ * Cordinary checkout. These are source-level invariants, so the test walks
  * the sources rather than the bundled output.
  */
 import fs from "node:fs";
@@ -31,28 +31,28 @@ const importSpecifiers = (file: string): string[] => {
 };
 
 const CORE = sources("packages/station-core/src");
-const PLUGIN = sources("packages/plugin-licoarc-mailbox/src");
+const PLUGIN = sources("packages/plugin-cordinary-mailbox/src");
 
 describe("station-core boundary", () => {
   it("imports no plugin or app code", () => {
     for (const file of CORE) {
       for (const specifier of importSpecifiers(file)) {
-        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/plugin-licoarc|apps\//);
+        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/plugin-cordinary|apps\//);
       }
     }
   });
 
   it("carries no listener protocol vocabulary", () => {
-    const hits = grep(CORE, /licoarc|cbor|mailbox\.v1|Sec-WebSocket-Protocol|Ed25519/i);
+    const hits = grep(CORE, /cordinary|cbor|mailbox\.v1|Sec-WebSocket-Protocol|Ed25519/i);
     expect(hits).toEqual([]);
   });
 });
 
 describe("plugin boundary", () => {
-  it("reaches only the core public API, never the app or a LicoArc checkout", () => {
+  it("reaches only the core public API, never the app or a Cordinary checkout", () => {
     for (const file of PLUGIN) {
       for (const specifier of importSpecifiers(file)) {
-        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/apps\/|LicoArc|licoarc-(rust|client|cli)/i);
+        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/apps\/|Cordinary|cordinary-(rust|client|cli)/i);
       }
     }
   });
