@@ -17,7 +17,7 @@ application, an identity system, or a protocol implementation.
 ## Product boundary
 
 1. **Protocol-neutral.** The core accepts fixed opaque fields. It does
-   not parse Cordinary (formerly LicoArc), JSON-RPC, CBOR, identities,
+   not parse Cordinary, JSON-RPC, CBOR, identities,
    or application content. Compatibility listeners are separately
    packaged plugins that drive the native contract through the core's
    published API.
@@ -46,7 +46,7 @@ application, an identity system, or a protocol implementation.
    or supervises plugin code. Starting, stopping, exhausting, upgrading,
    rolling back or retiring one plugin must not alter native Station
    behavior or another plugin. In this repository `apps/station` is the
-   build-time composition of the core and the `licoarc.mailbox.v1`
+   build-time composition of the core and the `cordinary.mailbox.v1`
    compatibility listener; it is not a plugin host.
 
 ## Non-goals
@@ -71,7 +71,7 @@ BadTower.js is not:
 | --- | --- | --- |
 | Native HTTP contract (`/v1/native/…`) | `packages/station-core` | Reserve, Submit, Claim, Settle, capacity and contract version |
 | Revocation (`POST /v1/revoke`) | `packages/station-core` + Worker edge | Operator-verified mailbox destruction |
-| Compatibility listener (`licoarc.mailbox.v1`) | `packages/plugin-licoarc-mailbox` | Cordinary (formerly LicoArc) mailbox WebSocket binding over the native contract |
+| Compatibility listener (`cordinary.mailbox.v1`) | `packages/plugin-cordinary-mailbox` | Cordinary mailbox WebSocket binding over the native contract |
 | Deployable Worker | `apps/station` | The only composition of core and the compatibility listener |
 | Operator CLI | `scripts/station.mjs` | Offline key, invitation, TLS and deploy operations |
 
@@ -92,6 +92,6 @@ BadTower.js is not:
 ## Maturity
 
 The product is pre-1.0. This repository provides the native contract,
-the Cordinary (`licoarc.mailbox.v1`) mailbox listener, the Worker
+the Cordinary (`cordinary.mailbox.v1`) mailbox listener, the Worker
 composition, the operator CLI, aggregate cost metrics, and the test
 suite. See `STATUS.md` for per-dimension facts.

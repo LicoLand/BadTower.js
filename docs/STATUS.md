@@ -33,8 +33,8 @@ Implemented in this repository:
 - `packages/station-core` — admission credentials, per-mailbox SQLite
   store, native HTTP binding, health, capacity, revocation, contract
   version query.
-- `packages/plugin-licoarc-mailbox` — the Cordinary (formerly LicoArc)
-  `licoarc.mailbox.v1` WebSocket listener: canonical CBOR frames,
+- `packages/plugin-cordinary-mailbox` — the Cordinary
+  `cordinary.mailbox.v1` WebSocket listener: canonical CBOR frames,
   Ed25519 challenge/hello, SEND/RESULT, DELIVER/ACK, DRAINED, close
   codes, hibernatable sockets.
 - `apps/station` — the deployable Worker and the composed `Mailbox`
@@ -60,7 +60,7 @@ Implemented in this repository:
 
 Not implemented in this repository:
 
-- Any compatibility listener beyond `licoarc.mailbox.v1`.
+- Any compatibility listener beyond `cordinary.mailbox.v1`.
 - Multi-node clustering, replication, failover, or a runtime plugin host.
 
 ## 3. 验证 (Verification)
@@ -73,7 +73,7 @@ Local verification checks available in this repository:
 | TypeScript | `npm run typecheck` | Typechecks source and test projects |
 | Native contract | `npm run test:core` | Native suite plus the 16 data-file conformance cases from `test/conformance/` |
 | Full repository check | `npm run check` | Version, typecheck, script syntax, generated types, all tests, wrangler dry-run |
-| Two-endpoint interop | `node scripts/interop.mjs` | Local HTTPS two-endpoint scenario with `licoarc-client 0.2.0` and `wrangler dev --local` |
+| Two-endpoint interop | `node scripts/interop.mjs` | Local HTTPS two-endpoint scenario with `cordinary-client 0.2.0` and `wrangler dev --local` |
 
 Not verified: Cloudflare invoice amounts, a production deployment, or
 free-plan limit behavior under load.
@@ -92,10 +92,10 @@ free-plan limit behavior under load.
 
 ## 5. 支持 (Support)
 
-- Scope: the native contract, the `licoarc.mailbox.v1` listener, the
+- Scope: the native contract, the `cordinary.mailbox.v1` listener, the
   Worker composition, the operator CLI and the documented checks.
 - No SLA, no availability target, no compatibility guarantee beyond the
-  documented contract and `licoarc.mailbox.v1` listener.
+  documented contract and `cordinary.mailbox.v1` listener.
 - Security disclosure: see `SECURITY.md`. Do not put secrets, invitation
   tokens, mailbox ids, packet bodies, or private deployment data in an
   issue.

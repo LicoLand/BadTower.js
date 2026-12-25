@@ -17,7 +17,7 @@ before the first tagged release; no tag or published artifact is implied.
   Claim → Settle HTTP contract, opaque admission credentials, capacity
   reporting, revocation and the fixed-binary native contract version
   query.
-- The separately packaged `licoarc.mailbox.v1` WebSocket compatibility
+- The separately packaged `cordinary.mailbox.v1` WebSocket compatibility
   listener and the deployable Worker that composes it with the core.
 - SQLite-backed `Mailbox` Durable Object with permanent undelivered
   storage, at-least-once claim/replay and an in-flight window.

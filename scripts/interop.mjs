@@ -2,7 +2,7 @@
 /**
  * Two-endpoint interoperability run against a local Station.
  *
- * This is the CI proof that the published `licoarc-client` can use the
+ * This is the CI proof that the published `cordinary-client` can use the
  * Station end to end: it mints two invitations, enrolls two independent
  * endpoints (registration + CHALLENGE/HELLO handshake), sends while the
  * peer is offline, then drains the peer's mailbox and compares the
@@ -14,7 +14,7 @@
  *   - openssl on PATH (station.mjs tls)
  *   - npm dependencies installed (the installed wrangler bin runs under
  *     this Node, so it works the same on every platform)
- *   - the published licoarc-client binary on PATH, or LICOARC_CLIENT
+ *   - the published cordinary-client binary on PATH, or CORDINARY_CLIENT
  *
  * Usage:
  *   node scripts/interop.mjs
@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATION = path.join(ROOT, "scripts", "station.mjs");
-const CLIENT = process.env.LICOARC_CLIENT ?? "licoarc-client";
+const CLIENT = process.env.CORDINARY_CLIENT ?? "cordinary-client";
 const KEEP = process.env.KEEP_INTEROP === "1";
 // Launch the installed package's JavaScript entry under this Node rather
 // than a shim: spawning npx.cmd without a shell cannot start on Windows.

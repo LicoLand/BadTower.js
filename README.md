@@ -7,8 +7,8 @@ a stored packet leaves only on the recipient's settle or on revocation.
 
 The protocol-neutral core (`packages/station-core`) serves a native
 Reserve → Submit → Claim → Settle HTTP contract on its own; the
-`licoarc.mailbox.v1` WebSocket listener
-(`packages/plugin-licoarc-mailbox`) is a replaceable compatibility
+`cordinary.mailbox.v1` WebSocket listener
+(`packages/plugin-cordinary-mailbox`) is a replaceable compatibility
 plugin; `apps/station` composes them into the deployable Worker.
 
 ## Properties
@@ -50,10 +50,9 @@ Or run it self-hosted in the container: see `docs/OPERATIONS.md`.
 Native: `https://<station>/v1/native/{reserve,submit,claim,settle}` with
 `Authorization: Bearer btm1.<…>` and fixed binary bodies. The native
 contract is version `1.0`; `GET /v1/native/version` returns
-`major(u16) ‖ minor(u16) ‖ revision(u16) ‖ reserved(u16)`. Cordinary
-(formerly LicoArc):
+`major(u16) ‖ minor(u16) ‖ revision(u16) ‖ reserved(u16)`. Cordinary:
 `wss://<station>/v1/mailbox` with `Sec-WebSocket-Protocol:
-licoarc.mailbox.v1`; frames are deterministic-CBOR closed maps:
+cordinary.mailbox.v1`; frames are deterministic-CBOR closed maps:
 CHALLENGE/HELLO/READY, SEND/RESULT, DELIVER/ACK, DRAINED. Full contracts
 in `docs/API.md`; contract change rules in `docs/NATIVE-CONTRACT.md`;
 semantics in `ARCHITECTURE.md`.
@@ -72,8 +71,8 @@ npm ci
 npm run check   # version + typecheck + script lint + generated types + vitest + wrangler dry-run
 ```
 
-`npm run interop` runs the two-endpoint Cordinary (`licoarc.mailbox.v1`)
-scenario against a local Station; it needs the published `licoarc-client 0.2.0` binary and
+`npm run interop` runs the two-endpoint Cordinary (`cordinary.mailbox.v1`)
+scenario against a local Station; it needs the published `cordinary-client 0.2.0` binary and
 `openssl`. CI runs the same script.
 
 ## Documentation

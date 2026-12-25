@@ -106,7 +106,7 @@ charge. Worker WebSocket messages routed through the Worker do not count
 as Worker requests; the connection itself does. Each `stub.reserve(...)`,
 `stub.submit(...)`, `stub.claim(...)`, `stub.settle(...)`,
 `stub.capacityInfo()` and `stub.revoke()` is an RPC session and therefore
-a DO request — this includes the `licoarc.mailbox.v1` listener's SEND,
+a DO request — this includes the `cordinary.mailbox.v1` listener's SEND,
 which calls `submit` on the target mailbox's stub. The listener's own
 `claim`, `settle`, `reserve` and `hasPending` run as local `MailboxStore`
 calls inside the object's message handler; they are not RPC sessions and
@@ -169,7 +169,7 @@ accounting.
 
 The native `version` route answers a fixed constant at the Worker and
 never opens a mailbox: it contributes zero rows and zero `R_do`, only one
-`R_w`. On the `licoarc.mailbox.v1` socket path the claim, settle,
+`R_w`. On the `cordinary.mailbox.v1` socket path the claim, settle,
 hasPending and initial meta calls are local to the connection's own
 object, so they count here rather than under `R_do`.
 

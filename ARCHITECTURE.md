@@ -7,7 +7,7 @@ BadTower.js is a permanent-mailbox relay with three ownership layers:
   binding. Core never imports, loads or executes plugin code, never
   stores protocol descriptors or plugin-specific state, and never widens
   its contract for one listener.
-- `packages/plugin-licoarc-mailbox` — the `licoarc.mailbox.v1`
+- `packages/plugin-cordinary-mailbox` — the `cordinary.mailbox.v1`
   compatibility listener: its `/v1/mailbox` route, subprotocol check,
   canonical CBOR frame codec, Ed25519 device-key handshake, and close
   codes. It drives the core store API and reaches nothing beneath it.
@@ -80,7 +80,7 @@ BadTower.js is a permanent-mailbox relay with three ownership layers:
   metrics-only bearer): request, duration, row and storage aggregates
   by `operation`
   and `plan` only — never a mailbox id, handle, subject or content.
-- The Cordinary (`licoarc.mailbox.v1`) listener admits one live connection per mailbox: a new
+- The Cordinary (`cordinary.mailbox.v1`) listener admits one live connection per mailbox: a new
   READY supersedes older ready sockets (4000). Revocation deletes
   everything and closes sockets (4001).
 - Frame errors: text frames, non-canonical CBOR, unknown/duplicate

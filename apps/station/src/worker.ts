@@ -20,7 +20,7 @@ import {
   type Operation,
   type PlanName,
 } from "@badtower/station-core";
-import { isMailboxUpgrade } from "@badtower/plugin-licoarc-mailbox";
+import { isMailboxUpgrade } from "@badtower/plugin-cordinary-mailbox";
 
 export { Mailbox } from "./mailbox";
 

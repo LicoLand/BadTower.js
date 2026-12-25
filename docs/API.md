@@ -5,8 +5,8 @@ Two surfaces share one mailbox store:
 - the **native contract** — the station's own protocol-neutral
   Reserve → Submit → Claim → Settle over fixed opaque binary fields.
   It is complete on its own and needs no compatibility listener.
-- the **Cordinary mailbox listener** — the `licoarc.mailbox.v1` WebSocket
-  binding (formerly LicoArc) owned by `plugin-licoarc-mailbox`. It is
+- the **Cordinary mailbox listener** — the `cordinary.mailbox.v1` WebSocket
+  binding owned by `plugin-cordinary-mailbox`. It is
   exactly one protocol line, with no negotiation and no translation.
 
 Every authenticated surface admits the same credential:
@@ -90,7 +90,7 @@ mailbox.
 
 Carrier: `wss://<station>/v1/mailbox`, TLS 1.3, HTTP/1.1 Upgrade.
 Required request headers: `Upgrade: websocket`,
-`Sec-WebSocket-Protocol: licoarc.mailbox.v1` (echoed on success),
+`Sec-WebSocket-Protocol: cordinary.mailbox.v1` (echoed on success),
 `Authorization: Bearer <station admission credential>`.
 
 Every WebSocket message is one binary frame: a deterministic-CBOR closed
@@ -102,7 +102,7 @@ labels, no trailing bytes. Max frame 524288 + 128 bytes.
 
 Client → Station
 - `HELLO {0:1, 1: bstr 32 (Ed25519 public key), 2: bstr 64}` — signature
-  over `"licoarc-mailbox-hello-v1" ‖ nonce`. First frame after upgrade
+  over `"cordinary-mailbox-hello-v1" ‖ nonce`. First frame after upgrade
   must be HELLO; anything else → close 1008. The verified key becomes
   the mailbox's opaque subject in the core store. A mailbox whose
   recorded binding is a different transport closes 1008 before READY.

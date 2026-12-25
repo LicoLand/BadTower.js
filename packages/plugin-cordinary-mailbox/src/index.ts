@@ -8,5 +8,5 @@ export {
   encodeStationFrame,
 } from "./frames";
 export type { ClientFrame, StationFrame } from "./frames";
-export { LicoArcMailbox, SUBPROTOCOL, isMailboxUpgrade } from "./session";
-export type { LicoArcMailboxDeps } from "./session";
+export { CordinaryMailbox, SUBPROTOCOL, isMailboxUpgrade } from "./session";
+export type { CordinaryMailboxDeps } from "./session";

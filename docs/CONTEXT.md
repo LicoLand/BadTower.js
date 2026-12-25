@@ -10,8 +10,8 @@ that defines them.
 
 | Owner | Owns | Does not own |
 | --- | --- | --- |
-| **Cordinary** (formerly LicoArc) | Protocol semantics, identifiers, negotiation, wire, lifecycle, conformance | BadTower adapters, fixtures, packages, tests, releases, support, operation |
-| **Lico** (formerly LicoUp) | Endpoint keys, Provider selection, decryption, plaintext, trust, approval, local effects, final effect evidence, client experience | Station storage, routing, admission, revocation |
+| **Cordinary** | Protocol semantics, identifiers, negotiation, wire, lifecycle, conformance | BadTower adapters, fixtures, packages, tests, releases, support, operation |
+| **Lico** | Endpoint keys, Provider selection, decryption, plaintext, trust, approval, local effects, final effect evidence, client experience | Station storage, routing, admission, revocation |
 | **BadTower.js** | One protocol-neutral Station: native contract, mailbox store, health, capacity, graceful shutdown, bounded state, recovery, privacy-minimal operation evidence | Protocol semantics, endpoint trust, application identity, client behavior |
 | **Compatibility plugin** | Its listener, exact protocol binding, configuration, bounded state and resources, evidence, artifact, tests, release, support, retirement | Core tables, another plugin's state, protocol translation |
 | **Deployment supervisor** | Starting, stopping, upgrading, rolling back and isolating separately packaged plugin processes | Native contract semantics, mailbox state ownership |
@@ -101,7 +101,7 @@ this repository the Cordinary listener is composed into the Worker by
 **Protocol Line** — one explicitly selected, immutable version and
 profile of a protocol, including its binding. A plugin implements one
 Line; it does not negotiate across Lines or translate between protocols.
-The Cordinary plugin's Line is `licoarc.mailbox.v1`.
+The Cordinary plugin's Line is `cordinary.mailbox.v1`.
 
 **Protocol-neutral core** — `packages/station-core`. It never imports,
 loads or executes plugin code, never stores protocol descriptors or
@@ -118,7 +118,7 @@ process lifecycle. BadTower.js does not ship one in this repository;
 
 ## Protocol and application terms
 
-**Cordinary** (formerly LicoArc) — the protocol whose `licoarc.mailbox.v1`
+**Cordinary** — the protocol whose `cordinary.mailbox.v1`
 listener is the compatibility plugin implemented in this repository.
 Cordinary owns its semantics; BadTower owns only the mailbox carriage.
 
@@ -140,4 +140,4 @@ endpoint decryption. The Station must never require it.
 - A trust, approval, or key-recovery model for endpoints.
 - A cluster consistency, fencing, failover, RPO or RTO model.
 - A hosted-service SLA, support contract, or compatibility guarantee
-  beyond the documented checks and the `licoarc.mailbox.v1` listener.
+  beyond the documented checks and the `cordinary.mailbox.v1` listener.

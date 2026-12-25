@@ -1,5 +1,5 @@
 /**
- * The `licoarc.mailbox.v1` WebSocket listener: exactly one protocol line,
+ * The `cordinary.mailbox.v1` WebSocket listener: exactly one protocol line,
  * no negotiation, no translation. The session owns the wire grammar —
  * CHALLENGE/HELLO/READY, SEND/RESULT, DELIVER/ACK, DRAINED — the Ed25519
  * device-signature binding, and its close codes; every storage decision
@@ -21,8 +21,8 @@ import {
   type SubmitResult,
 } from "@badtower/station-core";
 
-export const SUBPROTOCOL = "licoarc.mailbox.v1";
-const HELLO_CONTEXT = "licoarc-mailbox-hello-v1";
+export const SUBPROTOCOL = "cordinary.mailbox.v1";
+const HELLO_CONTEXT = "cordinary-mailbox-hello-v1";
 const MAX_OUTSTANDING_SENDS = 16;
 const CLOSE_MALFORMED = 1002;
 const CLOSE_POLICY = 1008;
@@ -41,7 +41,7 @@ type Attachment =
   | { state: "challenged"; nonce: Uint8Array; notAfter: number }
   | { state: "ready"; inflight: number[] };
 
-export type LicoArcMailboxDeps = {
+export type CordinaryMailboxDeps = {
   ctx: DurableObjectState;
   store: MailboxStore;
   mailboxId(): Uint8Array;
@@ -76,10 +76,10 @@ function resultFrame(requestId: number, result: SubmitResult): StationFrame {
   return frame;
 }
 
-export class LicoArcMailbox {
+export class CordinaryMailbox {
   private pendingSends = 0;
 
-  constructor(private readonly deps: LicoArcMailboxDeps) {}
+  constructor(private readonly deps: CordinaryMailboxDeps) {}
 
   private attachment(ws: WebSocket): Attachment {
     return ws.deserializeAttachment() as Attachment;
