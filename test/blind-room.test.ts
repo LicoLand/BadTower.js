@@ -452,15 +452,21 @@ describe("cordinary.room.v1 BlindRoom Durable Object", () => {
     }
     expect(carolSnap.data.nextStateRoot).toEqual(nextStateRoot);
 
-    // 10. Direct DO SQLite inspection proves 0% plaintext leakage in every table
+    // 10. Direct DO SQLite inspection proves native BLOB storage, pruned event GC, and 0% plaintext leakage
     const stub = env.BLIND_ROOM.getByName(roomIdHex);
     await runInDurableObject(stub, async (_instance, state) => {
       const blocks = state.storage.sql
-        .exec("SELECT cid, kind, payload_b64 FROM pactium_blocks")
+        .exec("SELECT cid, kind, typeof(payload) AS payload_type, payload FROM pactium_blocks")
         .toArray();
-      expect(blocks.length).toBeGreaterThan(0);
+      expect(blocks.length).toBe(2);
       for (const row of blocks) {
-        const raw = Buffer.from(String(row.payload_b64), "base64").toString("utf8");
+        expect(row.payload_type).toBe("blob");
+        const rawPayload: unknown = row.payload;
+        const bytes =
+          rawPayload instanceof ArrayBuffer
+            ? new Uint8Array(rawPayload)
+            : new Uint8Array(rawPayload as Uint8Array);
+        const raw = new TextDecoder().decode(bytes);
         expect(raw).not.toContain(SECRET_CANARY);
       }
       const objs = state.storage.sql

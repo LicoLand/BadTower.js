@@ -173,8 +173,10 @@ interface PersistedEventIndex {
   readonly parentHashesHex: string[];
   readonly payloadCidHex: string;
   readonly blobCid: string;
+  readonly blobByteLength?: number;
   readonly stateRootHex: string;
   readonly envelopeBlobCid?: string;
+  readonly envelopeByteLength?: number;
   /** True when this event merged/advanced the room to a single tip, so every prior seq is an ancestor. */
   readonly coversAllPrior?: boolean;
 }
@@ -186,7 +188,9 @@ interface PersistedSnapshotIndex {
   readonly nextStateRootHex: string;
   readonly snapshotCidHex: string;
   readonly blobCid: string;
+  readonly blobByteLength?: number;
   readonly proofBlobCid: string;
+  readonly proofByteLength?: number;
 }
 
 interface PersistedRoomMeta {
@@ -777,9 +781,12 @@ export class BlindRoomStore {
       parentHashesHex: sortedParentHex,
       payloadCidHex: bytesToHex(input.payloadCid),
       blobCid,
+      blobByteLength: input.encryptedEvent.length,
       stateRootHex: meta.stateRootHex,
       coversAllPrior: updatedHeads.length === 1,
-      ...(envelopeBlobCid !== undefined ? { envelopeBlobCid } : {}),
+      ...(envelopeBlobCid !== undefined
+        ? { envelopeBlobCid, envelopeByteLength: input.pactiumEnvelopeJson?.length ?? 0 }
+        : {}),
     };
     await this.storage.putProtocolObject(SCOPE, `${EVENT_PREFIX}${eventHashHex}`, eventIndex);
     await this.storage.putProtocolObject(SEQ_SCOPE, padSeq(deliverySequence), eventHashHex);
@@ -951,8 +958,18 @@ export class BlindRoomStore {
       }
     }
 
+    const shouldPrune = meta.policy?.snapshotPolicy.pruneIntermediateDeltas ?? true;
+    const prevSnapIndex = (await this.storage.getProtocolObject(
+      SCOPE,
+      SNAPSHOT_KEY,
+      null,
+    )) as PersistedSnapshotIndex | null;
+
     const addedBytes = input.encryptedSnapshot.length + input.pactiumProofJson.length;
-    if (!this.checkCapacity(meta, addedBytes)) {
+    if (!shouldPrune && !this.checkCapacity(meta, addedBytes)) {
+      return { ok: false, failure: "payload-too-large", reason: "room capacity exceeded" };
+    }
+    if (shouldPrune && addedBytes > this.capacityBytes()) {
       return { ok: false, failure: "payload-too-large", reason: "room capacity exceeded" };
     }
 
@@ -969,17 +986,50 @@ export class BlindRoomStore {
       nextStateRootHex: bytesToHex(input.nextStateRoot),
       snapshotCidHex: bytesToHex(input.snapshotCid),
       blobCid: String(snapBlob.cid),
+      blobByteLength: input.encryptedSnapshot.length,
       proofBlobCid: String(proofBlob.cid),
+      proofByteLength: input.pactiumProofJson.length,
     };
     await this.storage.putProtocolObject(SCOPE, SNAPSHOT_KEY, snapIndex);
     this.meter?.rowsWritten("submit", 1);
 
-    // Prune folded intermediate events when snapshotPolicy.pruneIntermediateDeltas is enabled.
+    // Prune folded intermediate events + unreferenced ciphertext blocks when
+    // snapshotPolicy.pruneIntermediateDeltas is enabled, and sweep superseded snapshot blocks.
     let prunedEvents = 0;
-    const shouldPrune = meta.policy?.snapshotPolicy.pruneIntermediateDeltas ?? true;
+    let reclaimedTrackedBytes = 0;
+    const retainBlockCids = new Set<string>([snapIndex.blobCid, snapIndex.proofBlobCid]);
+
+    if (prevSnapIndex !== null) {
+      if (prevSnapIndex.blobCid !== snapIndex.blobCid) {
+        reclaimedTrackedBytes +=
+          prevSnapIndex.blobByteLength ??
+          Number((await this.storage.getBlock(prevSnapIndex.blobCid))?.byteLength ?? 0);
+      }
+      if (prevSnapIndex.proofBlobCid !== snapIndex.proofBlobCid) {
+        reclaimedTrackedBytes +=
+          prevSnapIndex.proofByteLength ??
+          Number((await this.storage.getBlock(prevSnapIndex.proofBlobCid))?.byteLength ?? 0);
+      }
+    }
+
     if (shouldPrune) {
       const eventKeys = await this.listEventKeys();
       for (const key of eventKeys) {
+        const idx = (await this.storage.getProtocolObject(
+          SCOPE,
+          key,
+          null,
+        )) as PersistedEventIndex | null;
+        if (idx !== null) {
+          reclaimedTrackedBytes +=
+            idx.blobByteLength ??
+            Number((await this.storage.getBlock(idx.blobCid))?.byteLength ?? 0);
+          if (idx.envelopeBlobCid !== undefined) {
+            reclaimedTrackedBytes +=
+              idx.envelopeByteLength ??
+              Number((await this.storage.getBlock(idx.envelopeBlobCid))?.byteLength ?? 0);
+          }
+        }
         if (this.storage.deleteProtocolObject) {
           await this.storage.deleteProtocolObject(SCOPE, key);
           prunedEvents += 1;
@@ -991,15 +1041,46 @@ export class BlindRoomStore {
           await this.storage.deleteProtocolObject(SEQ_SCOPE, seqKey);
         }
       }
+    } else {
+      const eventKeys = await this.listEventKeys();
+      for (const key of eventKeys) {
+        const idx = (await this.storage.getProtocolObject(
+          SCOPE,
+          key,
+          null,
+        )) as PersistedEventIndex | null;
+        if (idx !== null) {
+          retainBlockCids.add(idx.blobCid);
+          if (idx.envelopeBlobCid !== undefined) retainBlockCids.add(idx.envelopeBlobCid);
+        }
+      }
     }
 
+    if (this.storage.collectGarbage) {
+      await this.storage.collectGarbage({
+        roots: [...retainBlockCids],
+        sweepKinds: [
+          "blind-room-event",
+          "blind-room-envelope",
+          "blind-room-snapshot",
+          "blind-room-snapshot-proof",
+        ],
+        dryRun: false,
+      });
+    }
+    if (this.storage.reclaimDatabasePages) {
+      await this.storage.reclaimDatabasePages();
+    }
+
+    const nextTrackedBlobBytes =
+      Math.max(0, meta.trackedBlobBytes - reclaimedTrackedBytes) + addedBytes;
     const snapshotHeadHex = bytesToHex(input.snapshotCid);
     const updatedMeta: PersistedRoomMeta = {
       ...meta,
       stateRootHex: bytesToHex(input.nextStateRoot),
       headHashesHex: [snapshotHeadHex],
       ...(shouldPrune ? { firstSeq: meta.nextSeq, eventCount: 0 } : {}),
-      trackedBlobBytes: meta.trackedBlobBytes + addedBytes,
+      trackedBlobBytes: nextTrackedBlobBytes,
     };
     await this.saveMeta(updatedMeta);
 
@@ -1383,7 +1464,14 @@ export class BlindRoomStore {
         ],
       };
     }
-    const res = await this.pactiumFor(meta).commitSnapshot({
+    const pactium = this.pactiumFor(meta);
+    const prevSnapshot = await pactium.getLatestSnapshot(meta.roomIdHex);
+    const shouldPrune = meta.policy?.snapshotPolicy.pruneIntermediateDeltas ?? true;
+    const commitsBefore = shouldPrune ? await pactium.listDagCommits(meta.roomIdHex) : [];
+    const bytesByHash = new Map<string, number>();
+    for (const c of commitsBefore) bytesByHash.set(c.commitHash, c.payloadBytes);
+
+    const res = await pactium.commitSnapshot({
       proof: input.proof,
       ...(input.deltas !== undefined ? { deltas: input.deltas } : {}),
       ...(input.expectedPrevStateRoot !== undefined
@@ -1392,11 +1480,45 @@ export class BlindRoomStore {
       ...(input.now !== undefined ? { now: input.now } : {}),
     });
     if (!res.ok) return res;
-    await this.storage.putBlock(input.snapshotCiphertext, { kind: "blind-room-pactium-snapshot" });
+    const snapBlock = await this.storage.putBlock(input.snapshotCiphertext, {
+      kind: "blind-room-pactium-snapshot",
+    });
     this.meter?.rowsWritten("submit", 1);
+
+    let reclaimedTrackedBytes = 0;
+    if (
+      prevSnapshot !== null &&
+      prevSnapshot.checkpoint.snapshotCid !== input.proof.checkpoint.snapshotCid
+    ) {
+      reclaimedTrackedBytes += prevSnapshot.checkpoint.snapshotBytes;
+    }
+    if (res.prunedCommitHashes.length > 0) {
+      for (const hash of res.prunedCommitHashes) {
+        reclaimedTrackedBytes += bytesByHash.get(hash) ?? 0;
+      }
+    }
+    if (
+      (res.prunedCommitHashes.length > 0 || prevSnapshot !== null) &&
+      this.storage.collectGarbage
+    ) {
+      const remainingCommits = await pactium.listDagCommits(meta.roomIdHex);
+      const retainCids = new Set<string>([String(snapBlock.cid)]);
+      for (const c of remainingCommits) retainCids.add(c.payloadCid);
+      await this.storage.collectGarbage({
+        roots: [...retainCids],
+        sweepKinds: ["blind-room-pactium-event", "blind-room-pactium-snapshot"],
+        dryRun: false,
+      });
+      if (this.storage.reclaimDatabasePages) {
+        await this.storage.reclaimDatabasePages();
+      }
+    }
+
     const updatedMeta: PersistedRoomMeta = {
       ...meta,
-      trackedBlobBytes: meta.trackedBlobBytes + input.snapshotCiphertext.byteLength,
+      trackedBlobBytes:
+        Math.max(0, meta.trackedBlobBytes - reclaimedTrackedBytes) +
+        input.snapshotCiphertext.byteLength,
     };
     await this.saveMeta(updatedMeta);
     return res;
@@ -1421,6 +1543,36 @@ export class BlindRoomStore {
     await this.ensureStorage();
     const block = await this.storage.getBlock(cid);
     return block?.bytes ?? null;
+  }
+
+  async getPactiumHeads(): Promise<readonly string[]> {
+    const meta = await this.loadMeta();
+    if (meta === null) return [];
+    return this.pactiumFor(meta).getDagHeads(meta.roomIdHex);
+  }
+
+  /**
+   * Returns only the active frontier `BlindCommit` records referenced by
+   * `getDagHeads()` in O(|heads|) reads (never scanning full commit history).
+   */
+  async listPactiumHeadCommits(): Promise<readonly BlindCommit[]> {
+    const meta = await this.loadMeta();
+    if (meta === null) return [];
+    const pactium = this.pactiumFor(meta);
+    const heads = await pactium.getDagHeads(meta.roomIdHex);
+    const out: BlindCommit[] = [];
+    for (const hash of heads) {
+      const commit = await pactium.getDagCommit(meta.roomIdHex, hash);
+      if (commit !== null) out.push(commit);
+    }
+    return out;
+  }
+
+  async storageStats(): Promise<{ readonly trackedBlobBytes: number; readonly eventCount: number }> {
+    const meta = await this.loadMeta();
+    if (meta === null) return { trackedBlobBytes: 0, eventCount: 0 };
+    const eventCount = meta.eventCount ?? (await this.listEventKeys()).length;
+    return { trackedBlobBytes: meta.trackedBlobBytes, eventCount };
   }
 
   async listPactiumCommits(): Promise<readonly BlindCommit[]> {
@@ -1482,6 +1634,32 @@ export class BlindRoomStore {
     }
     if (this.storage.deleteProtocolObject) {
       await this.storage.deleteProtocolObject(SCOPE, SNAPSHOT_KEY);
+      if (existing !== null && this.storage.listProtocolObjectKeys) {
+        const dagScope = `core:dag-commit:${existing.roomIdHex}`;
+        const dagKeys = await this.storage.listProtocolObjectKeys(dagScope);
+        for (const dagKey of dagKeys) {
+          await this.storage.deleteProtocolObject(dagScope, dagKey);
+        }
+        await this.storage.deleteProtocolObject("core:dag-meta", existing.roomIdHex);
+        await this.storage.deleteProtocolObject("core:snapshot", `${existing.roomIdHex}:latest`);
+      }
+    }
+    if (this.storage.collectGarbage) {
+      await this.storage.collectGarbage({
+        roots: [],
+        sweepKinds: [
+          "blind-room-event",
+          "blind-room-envelope",
+          "blind-room-snapshot",
+          "blind-room-snapshot-proof",
+          "blind-room-pactium-event",
+          "blind-room-pactium-snapshot",
+        ],
+        dryRun: false,
+      });
+    }
+    if (this.storage.reclaimDatabasePages) {
+      await this.storage.reclaimDatabasePages();
     }
     await this.saveMeta({
       roomIdHex,

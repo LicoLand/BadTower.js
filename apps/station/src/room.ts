@@ -267,12 +267,13 @@ export class BlindRoom extends DurableObject<Env> {
 
   async syncStateJson(): Promise<string> {
     return this.timed("room_sync", async () => {
-      const [info, commits, latestSnapshot] = await Promise.all([
+      const [info, heads, commits, latestSnapshot] = await Promise.all([
         this.store.info(),
-        this.store.listPactiumCommits(),
+        this.store.getPactiumHeads(),
+        this.store.listPactiumHeadCommits(),
         this.store.getLatestPactiumSnapshot(),
       ]);
-      return JSON.stringify({ info, commits, latestSnapshot });
+      return JSON.stringify({ info, heads, commits, latestSnapshot });
     });
   }
 

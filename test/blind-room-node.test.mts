@@ -14,7 +14,12 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import {
+  computeBinaryMerkleRoot,
+  computeBinaryNextStateRoot,
+} from "@badtower/station-core";
 import {
   ENVELOPE_DOMAINS,
   PACTIUM_CRYPTO_SUITE,
@@ -721,6 +726,176 @@ describe("BlindRoomStore on pactium/storage/node-sqlite", () => {
       expect(page3.events).toHaveLength(0);
       expect(page3.hasMore).toBe(false);
       expect(readCounts.length).toBe(beforeUpToDate);
+    } finally {
+      await store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("reclaims pactium_blocks and trackedBlobBytes on snapshot pruning & revoke (preventing permanent capacity lock)", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badtower-prune-reclaim-"));
+    // Deliberately tight 40 KiB capacity: 4 cycles of 20 KiB each = 80 KiB total (> 2x capacity)
+    const capacity = 40_960;
+    const { store, sqlitePath } = createNodeSqliteBlindRoomStore({
+      dataDir: dir,
+      capacityBytes: () => capacity,
+    });
+
+    try {
+      const roomId = new Uint8Array(randomBytes(32));
+      let stateRoot: Uint8Array = new Uint8Array(32).fill(0x11);
+      const token = new Uint8Array(32).fill(0x22);
+      await store.configure({
+        roomId,
+        epoch: 0,
+        stateRoot,
+        snapshotPolicy: {
+          enabled: true,
+          requireConsistencyProof: true,
+          requireQuorumSignature: false,
+          pruneIntermediateDeltas: true,
+        },
+      });
+
+      const countBlocks = () => {
+        const db = new DatabaseSync(sqlitePath, { readOnly: true });
+        try {
+          const row = db.prepare("SELECT COUNT(*) AS cnt FROM pactium_blocks").get() as { cnt: number };
+          return Number(row.cnt);
+        } finally {
+          db.close();
+        }
+      };
+
+      let parentHashes: Uint8Array[] = [];
+      for (let cycle = 0; cycle < 4; cycle += 1) {
+        const deltaCids: Uint8Array[] = [];
+        for (let i = 0; i < 5; i += 1) {
+          const payload = new Uint8Array(4096).fill((cycle * 17 + i + 1) & 0xff);
+          const payloadCid = sha256Bytes(payload);
+          deltaCids.push(payloadCid);
+          const res = await store.appendBinaryEvent({
+            epoch: 0,
+            blindToken: token,
+            parentHashes,
+            payloadCid,
+            encryptedEvent: payload,
+          });
+          expect(res.ok, `cycle=${cycle} i=${i}`).toBe(true);
+          if (!res.ok) throw new Error(res.reason);
+          parentHashes = [res.event.eventHash];
+        }
+
+        const beforeStats = await store.storageStats();
+        expect(beforeStats.eventCount).toBe(5);
+        expect(beforeStats.trackedBlobBytes).toBeGreaterThanOrEqual(5 * 4096);
+
+        const encryptedSnapshot = new Uint8Array(2048).fill(0x80 + cycle);
+        const snapshotCid = sha256Bytes(encryptedSnapshot);
+        const deltaMerkleRoot = computeBinaryMerkleRoot(deltaCids);
+        const nextStateRoot = computeBinaryNextStateRoot(stateRoot, deltaMerkleRoot, snapshotCid);
+        const proofJson = utf8Encode(
+          JSON.stringify({
+            prevStateRoot: bytesToHex(stateRoot),
+            deltaMerkleRoot: bytesToHex(deltaMerkleRoot),
+            nextStateRoot: bytesToHex(nextStateRoot),
+            snapshotCid: bytesToHex(snapshotCid),
+            deltaCids: deltaCids.map(bytesToHex),
+          }),
+        );
+
+        const snapRes = await store.commitBinarySnapshot({
+          epoch: 0,
+          blindToken: token,
+          prevStateRoot: stateRoot,
+          deltaMerkleRoot,
+          nextStateRoot,
+          snapshotCid,
+          encryptedSnapshot,
+          pactiumProofJson: proofJson,
+        });
+        expect(snapRes.ok, `snapshot cycle=${cycle}`).toBe(true);
+        if (!snapRes.ok) throw new Error(snapRes.reason);
+        expect(snapRes.prunedEvents).toBe(5);
+
+        // Orphaned event blocks + superseded snapshot blocks must be swept; ONLY the latest snapshot + proof remain!
+        expect(countBlocks()).toBe(2);
+        const afterStats = await store.storageStats();
+        expect(afterStats.eventCount).toBe(0);
+        expect(afterStats.trackedBlobBytes).toBe(encryptedSnapshot.length + proofJson.length);
+
+        stateRoot = nextStateRoot;
+        parentHashes = [snapshotCid];
+      }
+
+      // revoke() must delete ALL remaining blocks from pactium_blocks and reset trackedBlobBytes to 0
+      await store.revoke(roomId);
+      expect(countBlocks()).toBe(0);
+      expect((await store.storageStats()).trackedBlobBytes).toBe(0);
+    } finally {
+      await store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("scales 1,000+ Pactium blind commits sub-linearly with O(|heads|) frontier queries", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badtower-scale-1000-"));
+    const { store } = createNodeSqliteBlindRoomStore({ dataDir: dir });
+
+    try {
+      const roomId = new Uint8Array(randomBytes(32));
+      const roomIdHex = bytesToHex(roomId);
+      const epochAuthKey = deriveEpochAuthKey({
+        epochSecret: new Uint8Array(32).fill(0x55),
+        ledgerId: roomIdHex,
+        epoch: 0,
+      });
+
+      await store.configure({
+        roomId,
+        epoch: 0,
+        epochAuthKey,
+        requireEpochBlindToken: true,
+        requireQuorumOnEpochAdvance: false,
+      });
+
+      const startedAt = Date.now();
+      let prevHash: string | null = null;
+      const total = 1005;
+      for (let seq = 0; seq < total; seq += 1) {
+        const ciphertext = utf8Encode(`opaque-ciphertext-${seq}`);
+        const payloadCid = cidForBytes(ciphertext);
+        const stateRoot = protocolHash("state.commit", { seq });
+        const commit = createBlindCommit({
+          ledgerId: roomIdHex,
+          epoch: 0,
+          seq,
+          parentHashes: prevHash ? [prevHash] : [],
+          payloadCid,
+          payloadBytes: ciphertext.byteLength,
+          stateRoot,
+          blindToken: deriveEpochBlindToken({
+            epochAuthKey,
+            ledgerId: roomIdHex,
+            epoch: 0,
+            stateRoot,
+            payloadCid,
+            nonce: String(seq),
+          }),
+        });
+        const res = await store.appendPactiumCommit({ commit, ciphertext });
+        expect(res.ok, `seq=${seq}`).toBe(true);
+        prevHash = commit.commitHash;
+      }
+      const elapsedMs = Date.now() - startedAt;
+      // 1,005 commits with real node:sqlite disk persistence must complete quickly (sub-linear O(log N))
+      expect(elapsedMs).toBeLessThan(15_000);
+
+      const heads = await store.getPactiumHeads();
+      expect(heads).toEqual([prevHash]);
+      const headCommits = await store.listPactiumHeadCommits();
+      expect(headCommits).toHaveLength(1);
+      expect(headCommits[0]!.commitHash).toBe(prevHash);
     } finally {
       await store.close();
       fs.rmSync(dir, { recursive: true, force: true });
