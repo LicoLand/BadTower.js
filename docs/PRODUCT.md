@@ -71,7 +71,7 @@ BadTower.js is not:
 | --- | --- | --- |
 | Native HTTP contract (`/v1/native/…`) | `packages/station-core` | Reserve, Submit, Claim, Settle, capacity and contract version |
 | Revocation (`POST /v1/revoke`) | `packages/station-core` + Worker edge | Operator-verified mailbox destruction |
-| Compatibility listener (`cordinary.mailbox.v1`) | `packages/plugin-cordinary-mailbox` | Cordinary mailbox WebSocket binding over the native contract |
+| Compatibility listeners (`cordinary.mailbox.v1`, `cordinary.room.v1`) | `packages/plugin-cordinary` | Cordinary mailbox and blind-room WebSocket bindings over station core |
 | Deployable Worker | `apps/station` | The only composition of core and the compatibility listener |
 | Operator CLI | `scripts/station.mjs` | Offline key, invitation, TLS and deploy operations |
 

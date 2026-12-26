@@ -225,6 +225,17 @@ class FakeSql {
       this.require("packet");
       return { toArray: () => [{ n: this.packets.size }] };
     }
+    if (sql.startsWith("DELETE FROM packet WHERE seq IN")) {
+      this.require("packet");
+      for (const seq of params as number[]) {
+        const row = this.packets.get(seq);
+        if (row !== undefined) {
+          this.packets.delete(seq);
+          this.payloadBytes -= row.handle.byteLength + row.body.byteLength + ROW_OVERHEAD;
+        }
+      }
+      return { toArray: () => [] };
+    }
     if (sql.startsWith("DELETE FROM packet WHERE seq")) {
       this.require("packet");
       const seq = params[0] as number;
@@ -536,6 +547,38 @@ describe("sequence allocation", () => {
     // the dead sequence cannot suppress it.
     expect(store.settle([seq])).toBe(true);
     expect(store.claim([seq], 16)).toHaveLength(1);
+  });
+
+  it("commits submitBatch atomically with contiguous sequences and rolls back on overflow", () => {
+    const { store } = fixture(21_000);
+    expect(store.reserve(subject(), live(), "native")).toBe("bound");
+    expect(
+      store.submitBatch([
+        { handle: handle(), body: bytes(1000) },
+        { handle: handle(), body: bytes(1000) },
+        { handle: handle(), body: bytes(1000) },
+      ]),
+    ).toEqual({ outcome: "accepted" });
+    const claimed = store.claim([], 16)!;
+    expect(claimed.map((p) => p.sequence)).toEqual([
+      SEQUENCE_FLOOR,
+      SEQUENCE_FLOOR + 1,
+      SEQUENCE_FLOOR + 2,
+    ]);
+    // Overflow rolls back the entire batch and leaves alloc untouched.
+    expect(
+      store.submitBatch([
+        { handle: handle(), body: bytes(3000) },
+        { handle: handle(), body: bytes(3000) },
+      ]),
+    ).toEqual({ outcome: "transient", reason: "mailbox-full" });
+    expect(store.claim([], 16)).toHaveLength(3);
+    // Batch settle deletes all three in one transaction.
+    expect(store.settle(claimed.map((p) => p.sequence))).toBe(true);
+    expect(store.claim([], 16)).toEqual([]);
+    // Next allocation continues right after the committed block.
+    expect(store.submit(handle(), bytes(16))).toEqual({ outcome: "accepted" });
+    expect(store.claim([], 16)![0]!.sequence).toBe(SEQUENCE_FLOOR + 3);
   });
 });
 

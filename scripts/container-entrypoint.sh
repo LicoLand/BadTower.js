@@ -2,7 +2,7 @@
 # BadTower Station container entrypoint: wrangler dev --local in workerd,
 # HTTPS on a mounted private CA, persistent state on the data volume.
 set -eu
-mkdir -p /tmp/.wrangler /tmp/home/.config/.wrangler /app/node_modules/.mf
+mkdir -p /tmp/.wrangler/tmp /tmp/home/.config/.wrangler /app/node_modules/.mf
 exec npx wrangler dev --local \
   --ip 0.0.0.0 \
   --port 8787 \

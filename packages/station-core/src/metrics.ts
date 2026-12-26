@@ -23,6 +23,12 @@ export const OPERATIONS = [
   "revoke",
   "healthz",
   "mailbox_ws",
+  "room_ws",
+  "room_config",
+  "room_commit",
+  "room_snapshot",
+  "room_sync",
+  "room_revoke",
   "metrics",
   "other",
 ] as const;

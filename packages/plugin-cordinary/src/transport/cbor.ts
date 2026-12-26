@@ -106,6 +106,23 @@ export class CborReader {
   }
 
   /**
+   * Reads a definite array of fixed-length byte strings up to `maxItems`.
+   */
+  arrayOfBytes(maxItems: number, exactLength: number): Uint8Array[] {
+    const { major, info } = this.head();
+    if (major !== 4) throw new CborError("expected array");
+    const count = this.argument(info);
+    if (count > maxItems) throw new CborError("array exceeds bound");
+    const out: Uint8Array[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const item = this.bytes();
+      if (item.length !== exactLength) throw new CborError("array element bstr out of range");
+      out.push(item);
+    }
+    return out;
+  }
+
+  /**
    * Reads one definite map whose keys are unsigned integers in strictly
    * ascending order. Values are returned as copy-free slices of the buffer.
    */
@@ -211,6 +228,10 @@ export class CborWriter {
 
   bytesHeader(length: number): void {
     this.headWithMajor(2, length);
+  }
+
+  arrayHeader(count: number): void {
+    this.headWithMajor(4, count);
   }
 
   mapHeader(count: number): void {

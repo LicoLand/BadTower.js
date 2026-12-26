@@ -5,11 +5,14 @@
  * openssl CLI.
  *
  *   init --dir DIR
+ *   check-config --dir DIR [--plan free|paid] [--capacity BYTES]
  *   invite --dir DIR [--bind-within 7d] [--out FILE]
  *   metrics-key --dir DIR
+ *   revocation-mint --dir DIR --mailbox HEX [--out FILE]
  *   revoke --dir DIR --station URL --mailbox HEX [--ca PEM]
+ *   native <version|reserve|submit|claim|settle|capacity> --station URL --credential-file FILE [--ca PEM] ...
  *   tls --dir DIR --ip ADDR [--dns NAME]
- *   cloudflare-deploy --dir DIR [--domain NAME]
+ *   cloudflare-deploy --dir DIR [--name WORKER] [--domain NAME]
  *   docker-deploy --ssh HOST --dir DIR --listen IP:PORT [--remote-dir PATH]
  *   health --station URL [--ca PEM]
  *   metrics --dir DIR --station URL [--ca PEM]
@@ -29,6 +32,7 @@ const SAFE_HOST = /^[\w@.-]+$/; // [user@]host
 const SAFE_PATH = /^[\w./-]+$/; // remote directory
 const SAFE_IP = /^[0-9a-fA-F.:]+$/; // IP literal
 const SAFE_DNS = /^[\w.-]+$/; // DNS name
+const WORKER_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SAFE_LISTEN = /^[0-9a-fA-F.:[\]]+$/; // IP:PORT
 
 function toBase64Url(bytes) {
@@ -533,8 +537,10 @@ function cmdCloudflareDeploy({ flags }) {
   const varsFile = path.join(dir, ".dev.vars");
   if (!fs.existsSync(varsFile)) fail(`${varsFile} is missing; run station init first`);
   const config = path.join("apps", "station", "wrangler.jsonc");
+  const args = ["wrangler", "deploy", "--secrets-file", varsFile];
+  if (flags.name !== undefined) args.push("--name", checked("name", flags.name, WORKER_NAME));
   if (flags.domain === undefined) {
-    run("npx", ["wrangler", "deploy", "-c", config, "--secrets-file", varsFile], { cwd: REPO });
+    run("npx", [...args, "-c", config], { cwd: REPO });
   } else {
     const base = fs.readFileSync(path.join(REPO, config), "utf8");
     // Kept beside the original: the config's relative `main` resolves
@@ -546,12 +552,8 @@ function cmdCloudflareDeploy({ flags }) {
     const tmp = path.join("apps", "station", `wrangler.deploy-${process.pid}.jsonc`);
     let result;
     try {
-      fs.writeFileSync(
-        path.join(REPO, tmp),
-        base.replace(/"workers_dev": true,/, `"workers_dev": false,`),
-      );
-      result = attempt("npx", ["wrangler", "deploy", "-c", tmp,
-        "--secrets-file", varsFile, "--domains", flags.domain], { cwd: REPO });
+      fs.writeFileSync(path.join(REPO, tmp), base.replace(/"workers_dev": true,/, `"workers_dev": false,`));
+      result = attempt("npx", [...args, "-c", tmp, "--domains", flags.domain], { cwd: REPO });
     } finally {
       fs.rmSync(path.join(REPO, tmp), { force: true });
     }
@@ -574,7 +576,13 @@ async function cmdDockerDeploy({ flags }) {
     "docker version --format {{.Server.Arch}}"]).toString().trim();
   if (!/^\w+$/.test(arch)) fail(`remote docker arch unreadable: ${arch}`);
   console.log(`remote docker arch: ${arch}`);
-  run("docker", ["build", "--platform", `linux/${arch}`, "-t", "badtower-station:local", "."], { cwd: REPO });
+  const buildArgs = ["build", "--platform", `linux/${arch}`, "-t", "badtower-station:local"];
+  const localPactium = path.resolve(REPO, "../../Meshrix-Platform/Pactium");
+  if (fs.existsSync(localPactium)) {
+    buildArgs.push("--build-context", `pactium=${localPactium}`);
+  }
+  buildArgs.push(".");
+  run("docker", buildArgs, { cwd: REPO });
   const envFile = `LISTEN=${listen}\n`;
   const envTmp = path.join(os.tmpdir(), `badtower-env-${process.pid}`);
   fs.writeFileSync(envTmp, envFile, { mode: 0o600 });
@@ -610,11 +618,219 @@ async function cmdDockerDeploy({ flags }) {
   console.log(`deployed to ${host} on ${listen}`);
 }
 
+function cmdCheckConfig({ flags }) {
+  const dir = flags.dir ?? fail("--dir required");
+  const key = stationKey(dir);
+  const varsFile = path.join(dir, ".dev.vars");
+  if (!fs.existsSync(varsFile)) fail(`${varsFile} is missing`);
+  const vars = fs.readFileSync(varsFile, "utf8");
+  const varsStationKey = devVarsValue(vars, "BADTOWER_STATION_KEY");
+  if (varsStationKey === undefined) fail(".dev.vars is missing BADTOWER_STATION_KEY");
+  let decodedVarsKey;
+  try {
+    decodedVarsKey = fromBase64Url(varsStationKey);
+  } catch {
+    fail(".dev.vars BADTOWER_STATION_KEY is not valid base64url");
+  }
+  if (decodedVarsKey.length !== 32 || !decodedVarsKey.equals(key)) {
+    fail(".dev.vars BADTOWER_STATION_KEY does not match station.key");
+  }
+  const metricsKeyFile = path.join(dir, "metrics.key");
+  const varsMetricsKey = devVarsValue(vars, "BADTOWER_METRICS_KEY");
+  if (fs.existsSync(metricsKeyFile)) {
+    const mk = readKeyText(metricsKeyFile);
+    if (varsMetricsKey !== undefined && varsMetricsKey !== mk) {
+      fail(".dev.vars BADTOWER_METRICS_KEY does not match metrics.key");
+    }
+  } else if (varsMetricsKey !== undefined) {
+    try {
+      if (fromBase64Url(varsMetricsKey).length !== 32) {
+        fail(".dev.vars BADTOWER_METRICS_KEY is not a 32-byte key");
+      }
+    } catch {
+      fail(".dev.vars BADTOWER_METRICS_KEY is not valid base64url");
+    }
+  }
+  const plan = flags.plan ?? devVarsValue(vars, "BADTOWER_PLAN") ?? "free";
+  if (plan !== "free" && plan !== "paid") {
+    fail(`BADTOWER_PLAN must be "free" or "paid", got ${JSON.stringify(plan)}`);
+  }
+  const limit = plan === "paid" ? 10_000_000_000 : 1_000_000_000;
+  const rawCapacity = flags.capacity ?? devVarsValue(vars, "BADTOWER_MAILBOX_CAPACITY_BYTES") ?? "1000000000";
+  const capacity = Number(rawCapacity);
+  if (!Number.isFinite(capacity) || capacity <= 0 || Math.floor(capacity) !== capacity) {
+    fail(`BADTOWER_MAILBOX_CAPACITY_BYTES must be a positive integer, got ${JSON.stringify(rawCapacity)}`);
+  }
+  if (capacity > limit) {
+    fail(`BADTOWER_MAILBOX_CAPACITY_BYTES (${capacity}) exceeds ${plan} plan limit (${limit})`);
+  }
+  console.log(`config valid (plan=${plan} capacity_bytes=${capacity})`);
+}
+
+function cmdRevocationMint({ flags }) {
+  const dir = flags.dir ?? fail("--dir required");
+  const hex = flags.mailbox ?? fail("--mailbox HEX required");
+  if (!/^[0-9a-f]{32}$/.test(hex)) fail("--mailbox must be 32 lowercase hex chars");
+  const mailboxId = Buffer.from(hex, "hex");
+  const body = Buffer.concat([mailboxId, hmac(stationKey(dir), Buffer.from("btr1"), mailboxId)]);
+  if (flags.out === undefined) {
+    console.log(body.toString("hex"));
+    return;
+  }
+  const out = privateOutput(flags.out);
+  writePrivate(out, body);
+  console.log(`revocation written to ${out}`);
+}
+
+function readCredentialFile(file) {
+  if (process.platform !== "win32") {
+    const stat = fs.statSync(file);
+    if ((stat.mode & 0o077) !== 0) fail(`${file} must be mode 0600`);
+  }
+  const token = fs.readFileSync(file, "utf8").trim();
+  if (!token.startsWith("btm1.")) fail(`${file} does not contain a btm1 credential`);
+  return token;
+}
+
+function httpsRequest({ flags, method, pathname, headers = {}, body }) {
+  const station = new URL(flags.station ?? fail("--station required"));
+  const reqHeaders = { ...headers };
+  if (body !== undefined) {
+    reqHeaders["Content-Type"] ??= "application/octet-stream";
+    reqHeaders["Content-Length"] = body.length;
+  }
+  const options = {
+    agent: directAgentIfIp(station),
+    method,
+    hostname: station.hostname,
+    port: station.port || 443,
+    path: pathname,
+    headers: reqHeaders,
+    rejectUnauthorized: true,
+  };
+  if (flags.ca !== undefined) options.ca = fs.readFileSync(flags.ca);
+  return new Promise((resolve, reject) => {
+    const req = https.request(options, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
+    });
+    req.on("error", reject);
+    if (body !== undefined) req.end(body);
+    else req.end();
+  });
+}
+
+function parseHexFixed(name, text, bytes) {
+  if (text === undefined) fail(`--${name} required`);
+  const trimmed = text.trim();
+  if (!new RegExp(`^[0-9a-f]{${bytes * 2}}$`).test(trimmed)) {
+    fail(`--${name} must be ${bytes * 2} lowercase hex chars`);
+  }
+  return Buffer.from(trimmed, "hex");
+}
+
+function parseSequenceCsv(text) {
+  if (text === undefined || text.trim() === "") return [];
+  return text.split(",").map((part) => {
+    const trimmed = part.trim();
+    if (!/^\d+$/.test(trimmed)) fail(`invalid sequence ${JSON.stringify(part)}`);
+    return BigInt(trimmed);
+  });
+}
+
+async function cmdNative({ flags, rest }) {
+  const op = rest[0];
+  if (op === undefined) {
+    fail("usage: station native <version|reserve|submit|claim|settle|capacity> --station URL --credential-file FILE [--ca PEM] ...");
+  }
+  const credFile = flags["credential-file"] ?? fail("--credential-file required");
+  const token = readCredentialFile(credFile);
+  const auth = { Authorization: `Bearer ${token}` };
+
+  switch (op) {
+    case "version": {
+      const res = await httpsRequest({ flags, method: "GET", pathname: "/v1/native/version", headers: auth });
+      if (res.status !== 200 || res.body.length !== 8) fail(`version failed with status ${res.status}`);
+      console.log(`contract=${res.body.readUInt16BE(0)}.${res.body.readUInt16BE(2)} revision=${res.body.readUInt16BE(4)}`);
+      return;
+    }
+    case "reserve": {
+      const subject = parseHexFixed("subject", flags.subject, 32);
+      const res = await httpsRequest({ flags, method: "POST", pathname: "/v1/native/reserve", headers: auth, body: subject });
+      if (res.status !== 200) fail(`reserve failed with status ${res.status}`);
+      console.log("bound");
+      return;
+    }
+    case "submit": {
+      const handle = parseHexFixed("handle", flags.handle, 32);
+      const packetFile = flags["packet-file"] ?? fail("--packet-file required");
+      const packet = fs.readFileSync(packetFile);
+      const res = await httpsRequest({
+        flags,
+        method: "POST",
+        pathname: "/v1/native/submit",
+        headers: auth,
+        body: Buffer.concat([handle, packet]),
+      });
+      if (res.status !== 200 || res.body.length !== 2) fail(`submit failed with status ${res.status}`);
+      console.log(`outcome=${res.body[0]} reason=${res.body[1]}`);
+      return;
+    }
+    case "claim": {
+      const limit = Number(flags.limit ?? "16");
+      if (!Number.isInteger(limit) || limit < 1 || limit > 16) fail("--limit must be 1..16");
+      const exclude = parseSequenceCsv(flags.sequences);
+      const reqBody = Buffer.alloc(2 + exclude.length * 8);
+      reqBody[0] = limit;
+      reqBody[1] = exclude.length;
+      exclude.forEach((seq, i) => reqBody.writeBigUInt64BE(seq, 2 + i * 8));
+      const res = await httpsRequest({ flags, method: "POST", pathname: "/v1/native/claim", headers: auth, body: reqBody });
+      if (res.status !== 200 || res.body.length < 1) fail(`claim failed with status ${res.status}`);
+      const count = res.body[0];
+      let at = 1;
+      for (let i = 0; i < count; i += 1) {
+        const seq = res.body.readBigUInt64BE(at);
+        at += 8;
+        const handle = res.body.subarray(at, at + 32).toString("hex");
+        at += 32;
+        const len = res.body.readUInt32BE(at);
+        at += 4;
+        at += len;
+        console.log(`sequence=${seq} handle=${handle} bytes=${len}`);
+      }
+      return;
+    }
+    case "settle": {
+      const seqs = parseSequenceCsv(flags.sequences);
+      if (seqs.length === 0) fail("--sequences required for settle");
+      const reqBody = Buffer.alloc(1 + seqs.length * 8);
+      reqBody[0] = seqs.length;
+      seqs.forEach((seq, i) => reqBody.writeBigUInt64BE(seq, 1 + i * 8));
+      const res = await httpsRequest({ flags, method: "POST", pathname: "/v1/native/settle", headers: auth, body: reqBody });
+      if (res.status !== 204) fail(`settle failed with status ${res.status}`);
+      console.log("settled");
+      return;
+    }
+    case "capacity": {
+      const res = await httpsRequest({ flags, method: "GET", pathname: "/v1/native/capacity", headers: auth });
+      if (res.status !== 200 || res.body.length !== 16) fail(`capacity failed with status ${res.status}`);
+      console.log(`capacity_bytes=${res.body.readBigUInt64BE(0)} database_bytes=${res.body.readBigUInt64BE(8)}`);
+      return;
+    }
+    default:
+      fail(`unknown native command '${op}'`);
+  }
+}
+
 const commands = {
   init: (a) => cmdInit(a),
+  "check-config": (a) => cmdCheckConfig(a),
   invite: (a) => cmdInvite(a),
   "metrics-key": (a) => cmdMetricsKey(a),
+  "revocation-mint": (a) => cmdRevocationMint(a),
   revoke: async (a) => cmdRevoke(a),
+  native: async (a) => cmdNative(a),
   tls: (a) => cmdTls(a),
   "cloudflare-deploy": (a) => cmdCloudflareDeploy(a),
   "docker-deploy": async (a) => cmdDockerDeploy(a),

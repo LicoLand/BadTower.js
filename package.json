@@ -28,6 +28,9 @@
     "dryrun": "wrangler deploy --dry-run -c apps/station/wrangler.jsonc",
     "check": "npm run check:version && npm run typecheck && npm run check:scripts && npm run check:generated && npm run test && npm run dryrun"
   },
+  "dependencies": {
+    "pactium": "file:../../Meshrix-Platform/Pactium"
+  },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
     "@types/node": "26.2.0",

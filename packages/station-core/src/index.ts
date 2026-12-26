@@ -33,6 +33,28 @@ export {
 } from "./native";
 export type { NativeMailbox } from "./native";
 export {
+  BlindRoomStore,
+  MAX_ROOM_EVENT_BYTES,
+  MAX_ROOM_PARENTS,
+  MAX_ROOM_SNAPSHOT_BYTES,
+  ROOM_ID_BYTES,
+  ZERO_ROOT_32,
+  computeBinaryDagEventHash,
+  computeBinaryMerkleRoot,
+  computeBinaryNextStateRoot,
+  createDurableObjectBlindRoomStore,
+} from "./blind-room";
+export type {
+  BinaryAppendOutcome,
+  BinarySnapshotOutcome,
+  BlindRoomConfigInput,
+  BlindRoomFailureClass,
+  BlindRoomInfo,
+  BlindRoomStoreOptions,
+  StoredBinaryRoomEvent,
+  StoredBinaryRoomSnapshot,
+} from "./blind-room";
+export {
   IN_FLIGHT_WINDOW,
   isStorageFull,
   MAX_PACKET_BYTES,

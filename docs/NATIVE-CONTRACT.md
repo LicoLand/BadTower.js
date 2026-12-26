@@ -93,7 +93,7 @@ Within one major version, a client that implements the documented fields
 and treats unknown outcome/reason values as the contract requires can
 keep using the Station. The Station does not negotiate a contract
 version per request in `1.0`; a client that needs a different major uses
-a different endpoint or a future negotiated surface. The Cordinary listener
+a different endpoint or a future negotiated surface. The Cordinary plugin
 and every future plugin pin their own protocol Line separately; they do
 not make the native contract protocol-specific.
 

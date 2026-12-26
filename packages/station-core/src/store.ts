@@ -469,17 +469,84 @@ export class MailboxStore {
   }
 
   /**
-   * Settle stored packets by sequence; unknown sequences settle
-   * vacuously. Returns false while the mailbox is unbound or revoked.
+   * Store a batch of packets in this mailbox inside a single SQLite
+   * transaction. Allocates a contiguous sequence block from `alloc` and
+   * checks measured database size once before commit; an overflow rolls
+   * back the entire batch and answers transient `mailbox-full`, leaving
+   * the allocator and existing packets untouched.
+   */
+  submitBatch(items: ReadonlyArray<{ handle: Uint8Array; body: Uint8Array }>): SubmitResult {
+    if (items.length === 0) return { outcome: "accepted" };
+    if (items.length === 1) {
+      const only = items[0]!;
+      return this.submit(only.handle, only.body);
+    }
+    const meta = this.loadMeta();
+    if (meta.subject === null || meta.revoked || this.boundVia() === null) {
+      return { outcome: "rejected", reason: "target-unavailable" };
+    }
+    const sql = this.ctx.storage.sql;
+    try {
+      return this.ctx.storage.transactionSync(() => {
+        sql.exec(
+          "CREATE TABLE IF NOT EXISTS alloc(id INTEGER PRIMARY KEY CHECK(id = 0), next INTEGER NOT NULL)",
+        );
+        const row = sql
+          .exec("SELECT next FROM alloc WHERE id = 0")
+          .toArray()[0] as { next: number } | undefined;
+        let seeded = 0;
+        let base: number;
+        if (row === undefined) {
+          const live = (sql
+            .exec("SELECT COALESCE(MAX(seq), 0) + 1 AS next FROM packet")
+            .toArray()[0] as { next: number }).next;
+          base = Math.max(live, SEQUENCE_FLOOR);
+          sql.exec("INSERT INTO alloc(id, next) VALUES(0, ?)", base + items.length);
+          seeded = 1;
+        } else {
+          base = Math.max(row.next, SEQUENCE_FLOOR);
+          sql.exec("UPDATE alloc SET next = ? WHERE id = 0", base + items.length);
+        }
+        for (let i = 0; i < items.length; i += 1) {
+          const item = items[i]!;
+          sql.exec(
+            "INSERT INTO packet(seq, handle, body) VALUES(?, ?, ?)",
+            base + i,
+            owned(item.handle),
+            owned(item.body),
+          );
+        }
+        if (sql.databaseSize > this.capacityBytes()) throw new CapacityExceeded();
+        this.meter()?.rowsRead("alloc", 1 + seeded);
+        this.meter()?.rowsWritten("alloc", 1);
+        this.meter()?.rowsWritten("submit", items.length);
+        this.meter()?.observeStorage(sql.databaseSize);
+        return { outcome: "accepted" };
+      });
+    } catch (error) {
+      if (error instanceof CapacityExceeded || isStorageFull(error)) {
+        return { outcome: "transient", reason: "mailbox-full" };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Settle stored packets by sequence in a single SQLite transaction;
+   * unknown sequences settle vacuously. Returns false while the mailbox
+   * is unbound or revoked.
    */
   settle(sequences: number[]): boolean {
     const meta = this.loadMeta();
     if (meta.subject === null || meta.revoked) return false;
-    for (const sequence of sequences) {
-      this.ctx.storage.sql.exec("DELETE FROM packet WHERE seq = ?", sequence);
-    }
+    if (sequences.length === 0) return true;
+    const sql = this.ctx.storage.sql;
+    this.ctx.storage.transactionSync(() => {
+      const placeholders = sequences.map(() => "?").join(",");
+      sql.exec(`DELETE FROM packet WHERE seq IN (${placeholders})`, ...sequences);
+    });
     this.meter()?.rowsWritten("settle", sequences.length);
-    this.meter()?.observeStorage(this.ctx.storage.sql.databaseSize);
+    this.meter()?.observeStorage(sql.databaseSize);
     return true;
   }
 

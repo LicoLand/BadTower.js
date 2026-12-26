@@ -24,7 +24,7 @@ import {
   type StoreMeter,
   type SubmitResult,
 } from "@badtower/station-core";
-import { CordinaryMailbox } from "@badtower/plugin-cordinary-mailbox";
+import { CordinaryMailbox } from "@badtower/plugin-cordinary";
 
 const BIND_NOT_AFTER_HEADER = "x-badtower-bind-not-after";
 
@@ -55,6 +55,7 @@ export class Mailbox extends DurableObject<Env> {
       store: this.store,
       mailboxId: () => this.mailboxId(),
       submitTo: (target, handle, body) => this.submitToMailbox(target, handle, body),
+      submitBatchTo: (target, items) => this.submitBatchToMailbox(target, items),
     });
   }
 
@@ -87,6 +88,13 @@ export class Mailbox extends DurableObject<Env> {
     return this.env.MAILBOX.getByName(toHex(target)).submit(handle, body);
   }
 
+  private submitBatchToMailbox(
+    target: Uint8Array,
+    items: ReadonlyArray<{ handle: Uint8Array; body: Uint8Array }>,
+  ): Promise<SubmitResult> {
+    return this.env.MAILBOX.getByName(toHex(target)).submitBatch(items);
+  }
+
   override async fetch(request: Request): Promise<Response> {
     return this.timed("mailbox_ws", async () => {
       const raw = Number(request.headers.get(BIND_NOT_AFTER_HEADER) ?? "0");
@@ -115,6 +123,17 @@ export class Mailbox extends DurableObject<Env> {
   async submit(handle: Uint8Array, body: Uint8Array): Promise<SubmitResult> {
     return this.timed("submit", () => {
       const result = this.store.submit(handle, body);
+      if (result.outcome === "accepted") this.cordinary.notifyStored();
+      return result;
+    });
+  }
+
+  /** Station→station RPC: store a batch of packets in a single SQLite transaction. */
+  async submitBatch(
+    items: ReadonlyArray<{ handle: Uint8Array; body: Uint8Array }>,
+  ): Promise<SubmitResult> {
+    return this.timed("submit", () => {
+      const result = this.store.submitBatch(items);
       if (result.outcome === "accepted") this.cordinary.notifyStored();
       return result;
     });

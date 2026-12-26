@@ -6,7 +6,7 @@ import {
   encodeClientFrame,
   encodeStationFrame,
   type StationFrame,
-} from "@badtower/plugin-cordinary-mailbox";
+} from "@badtower/plugin-cordinary";
 
 // The test station key is minted per run by vitest.config.mts and bound
 // into the worker; the suite reads it back out of the environment.
@@ -680,6 +680,48 @@ describe("supersede and malformed input", () => {
     // toEqual walks every element — a memcmp keeps the same assertion in ms.
     expect(Buffer.from(deliver.data.packet).equals(Buffer.from(packet))).toBe(true);
     receiver.conn.ws.send(ackFrame(deliver.data.sequence));
+    sender.conn.ws.close();
+    receiver.conn.ws.close();
+  });
+
+  it("pipelines concurrent SEND bursts and coalesced ACK batches without head-of-line blocking", async () => {
+    const mailboxId = randomBytes(16);
+    const receiver = await ready(invite(mailboxId));
+    const sender = await ready(invite(randomBytes(16)));
+    const count = 16;
+    const payloads = Array.from({ length: count }, (_, i) => {
+      const b = new Uint8Array(32);
+      b.fill(i + 1);
+      return b;
+    });
+    // Fire all 16 SEND frames concurrently without waiting for intermediate RESULTs.
+    for (let i = 0; i < count; i += 1) {
+      sender.conn.ws.send(sendFrame(100 + i, handleFor(mailboxId), payloads[i]!));
+    }
+    const results: number[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const r = await takeMatching(sender.conn.events, isResult);
+      if (r.type !== "frame" || r.data.kind !== "result") throw new Error("missing result");
+      expect(r.data.outcome).toBe(0);
+      results.push(r.data.requestId);
+    }
+    expect(results.sort((a, b) => a - b)).toEqual(Array.from({ length: count }, (_, i) => 100 + i));
+
+    const delivered: Array<{ seq: number; firstByte: number }> = [];
+    for (let i = 0; i < count; i += 1) {
+      const d = await takeMatching(receiver.conn.events, isDeliver);
+      if (d.type !== "frame" || d.data.kind !== "deliver") throw new Error("missing deliver");
+      delivered.push({ seq: d.data.sequence, firstByte: d.data.packet[0]! });
+    }
+    expect(delivered.map((d) => d.firstByte).sort((a, b) => a - b)).toEqual(
+      Array.from({ length: count }, (_, i) => i + 1),
+    );
+    // Fire all 16 ACKs concurrently to exercise coalesced single-transaction settle.
+    for (const d of delivered) {
+      receiver.conn.ws.send(ackFrame(d.seq));
+    }
+    const drained = await takeMatching(receiver.conn.events, isDrained);
+    expect(drained.type).toBe("frame");
     sender.conn.ws.close();
     receiver.conn.ws.close();
   });

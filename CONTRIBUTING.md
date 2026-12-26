@@ -25,12 +25,13 @@ deployment dry run without publishing anything.
 
 - `packages/station-core` — protocol-neutral core: admission
   credentials (`btm1`/`btr1` HMAC), the per-mailbox store, the native
-  `/v1/native/…` HTTP binding.
-- `packages/plugin-cordinary-mailbox` — the `cordinary.mailbox.v1`
-  listener: `/v1/mailbox`, subprotocol check, canonical CBOR frames,
-  Ed25519 handshake, close codes.
-- `apps/station` — the deployable Worker and the composed `Mailbox`
-  Durable Object; the only place core and plugin meet.
+  `/v1/native/…` HTTP binding, and the Pactium-backed `BlindRoomStore`.
+- `packages/plugin-cordinary` — the `cordinary.mailbox.v1` and
+  `cordinary.room.v1` listeners: `/v1/mailbox`, `/v1/rooms/<roomId>`,
+  subprotocol checks, canonical CBOR frames, Ed25519 and blind-token
+  handshakes, close codes.
+- `apps/station` — the deployable Worker and the composed `Mailbox` and
+  `BlindRoom` Durable Objects; the only place core and plugin meet.
 
 ## Rules
 

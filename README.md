@@ -6,10 +6,11 @@ one permanent mailbox per mailbox id. Undelivered packets never expire —
 a stored packet leaves only on the recipient's settle or on revocation.
 
 The protocol-neutral core (`packages/station-core`) serves a native
-Reserve → Submit → Claim → Settle HTTP contract on its own; the
-`cordinary.mailbox.v1` WebSocket listener
-(`packages/plugin-cordinary-mailbox`) is a replaceable compatibility
-plugin; `apps/station` composes them into the deployable Worker.
+Reserve → Submit → Claim → Settle HTTP contract and Pactium-backed
+`BlindRoomStore` on its own; the Cordinary compatibility plugin
+(`packages/plugin-cordinary`) implements both the `cordinary.mailbox.v1`
+and `cordinary.room.v1` WebSocket listeners; `apps/station` composes
+them into the deployable Worker.
 
 ## Properties
 

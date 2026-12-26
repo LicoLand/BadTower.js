@@ -12,7 +12,7 @@ import {
   decodeStationFrame,
   encodeClientFrame,
   type StationFrame,
-} from "@badtower/plugin-cordinary-mailbox";
+} from "@badtower/plugin-cordinary";
 
 const stationKey = () => Buffer.from(env.BADTOWER_STATION_KEY, "base64url");
 const HELLO_CONTEXT = Buffer.from("cordinary-mailbox-hello-v1");

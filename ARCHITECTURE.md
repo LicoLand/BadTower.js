@@ -7,14 +7,16 @@ BadTower.js is a permanent-mailbox relay with three ownership layers:
   binding. Core never imports, loads or executes plugin code, never
   stores protocol descriptors or plugin-specific state, and never widens
   its contract for one listener.
-- `packages/plugin-cordinary-mailbox` — the `cordinary.mailbox.v1`
-  compatibility listener: its `/v1/mailbox` route, subprotocol check,
-  canonical CBOR frame codec, Ed25519 device-key handshake, and close
-  codes. It drives the core store API and reaches nothing beneath it.
+- `packages/plugin-cordinary` — the Cordinary compatibility plugin: the
+  `cordinary.mailbox.v1` (`/v1/mailbox`) and `cordinary.room.v1`
+  (`/v1/rooms/<roomId>`) WebSocket listeners, subprotocol checks,
+  canonical CBOR frame codecs, Ed25519 / epoch-blind-token handshakes,
+  and close codes. It drives the core store APIs and reaches nothing
+  beneath them.
 - `apps/station` — the deployable Worker (`src/worker.ts`) and the
-  composed SQLite Durable Object class `Mailbox` (`src/mailbox.ts`),
-  the only place that wires core and plugin together. One Worker and
-  one Durable Object class per mailbox stay the whole shape.
+  composed SQLite Durable Object classes `Mailbox` (`src/mailbox.ts`)
+  and `BlindRoom` (`src/room.ts`), the only place that wires core and
+  plugin together.
 
 ## Trust split
 

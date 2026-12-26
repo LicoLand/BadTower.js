@@ -5,9 +5,10 @@ Two surfaces share one mailbox store:
 - the **native contract** — the station's own protocol-neutral
   Reserve → Submit → Claim → Settle over fixed opaque binary fields.
   It is complete on its own and needs no compatibility listener.
-- the **Cordinary mailbox listener** — the `cordinary.mailbox.v1` WebSocket
-  binding owned by `plugin-cordinary-mailbox`. It is
-  exactly one protocol line, with no negotiation and no translation.
+- the **Cordinary compatibility listeners** — the `cordinary.mailbox.v1`
+  and `cordinary.room.v1` WebSocket bindings owned by `plugin-cordinary`,
+  each pinned to one exact protocol line with no negotiation and no
+  translation.
 
 Every authenticated surface admits the same credential:
 
@@ -137,6 +138,34 @@ resend on a new connection.
 mailboxId(16) ‖ HMAC-SHA256(stationKey, "btr1" ‖ mailboxId) — 48 bytes.
 Idempotent 204: the mailbox's packets are gone, sockets close 4001, and
 the credential can never bind again.
+
+## Cordinary blind-room listener (`cordinary.room.v1`)
+
+Carrier: `wss://<station>/v1/rooms/<roomId64Hex>`, TLS 1.3, HTTP/1.1
+Upgrade with `Sec-WebSocket-Protocol: cordinary.room.v1` and
+`Authorization: Bearer btm1.<…>`. Deterministic-CBOR closed integer maps:
+
+- Client → Station:
+  - `ROOM_HELLO {0:32, 1:roomId(32B), 2:epoch(u64), 3:stateRoot(32B), 4:blindToken(32B)}`
+  - `ROOM_APPEND {0:33, 1:reqId(u32), 2:epoch(u64), 3:blindToken(32B), 4:parentHashes([32B..<=16]), 5:payloadCid(32B), 6:encryptedEvent(1..524288B), ?7:pactiumEnvelopeJson}`
+  - `ROOM_SYNC_REQ {0:34, 1:reqId(u32), 2:knownHeads([32B..<=16]), 3:fromEpoch(u64), 4:limit(u32)}`
+  - `ROOM_SNAPSHOT_COMMIT {0:35, 1:reqId(u32), 2:epoch(u64), 3:blindToken(32B), 4:prevStateRoot(32B), 5:deltaMerkleRoot(32B), 6:nextStateRoot(32B), 7:snapshotCid(32B), 8:encryptedSnapshot(1..2097152B), 9:pactiumProofJson}`
+  - `ROOM_ACK {0:36, 1:deliverySeq(u64)}`
+- Station → Client:
+  - `ROOM_READY {0:48, 1:roomId(32B), 2:epoch(u64), 3:headHashes([32B..<=16]), 4:stateRoot(32B)}`
+  - `ROOM_RESULT {0:49, 1:reqId(u32), 2:outcome(0..2), ?3:eventHash(32B), ?4:stateRoot(32B), ?5:failureClass(0..6), ?6:retryAfterMs(u32)}`
+  - `ROOM_EVENT {0:50, 1:deliverySeq(u64), 2:eventHash(32B), 3:epoch(u64), 4:parentHashes([32B..<=16]), 5:payloadCid(32B), 6:encryptedEvent, 7:stateRoot(32B), ?8:pactiumEnvelopeJson}`
+  - `ROOM_SNAPSHOT {0:51, 1:epoch(u64), 2:prevStateRoot(32B), 3:deltaMerkleRoot(32B), 4:nextStateRoot(32B), 5:snapshotCid(32B), 6:encryptedSnapshot, 7:pactiumProofJson}`
+  - `ROOM_SYNC_DONE {0:52, 1:reqId(u32), 2:headHashes([32B..<=16]), 3:stateRoot(32B)}`
+
+Pactium HTTP room endpoints (same `btm1` bearer, except `revoke` which
+uses operator credentials):
+- `POST /v1/rooms/<roomId64Hex>/config` — configure room `ProofPolicyConfig`
+  (`quorumPolicy`, `snapshotPolicy`, `epoch`, `writeTokenKeyHex`, `epochAuthKeyHex`, `stateRootHex`)
+- `POST /v1/rooms/<roomId64Hex>/commits` — append Pactium `BlindCommit` + base64 ciphertext
+- `POST /v1/rooms/<roomId64Hex>/snapshots` — commit Pactium `SnapshotProof` + base64 ciphertext
+- `GET /v1/rooms/<roomId64Hex>/sync` — read room info, commits, and latest verified snapshot
+- `POST /v1/rooms/<roomId64Hex>/revoke` — operator-authenticated room destruction (204, closes sockets 4001)
 
 ## Errors
 

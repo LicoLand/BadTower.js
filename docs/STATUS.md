@@ -31,14 +31,16 @@ overload, and plugin isolation.
 Implemented in this repository:
 
 - `packages/station-core` — admission credentials, per-mailbox SQLite
-  store, native HTTP binding, health, capacity, revocation, contract
-  version query.
-- `packages/plugin-cordinary-mailbox` — the Cordinary
-  `cordinary.mailbox.v1` WebSocket listener: canonical CBOR frames,
-  Ed25519 challenge/hello, SEND/RESULT, DELIVER/ACK, DRAINED, close
-  codes, hibernatable sockets.
-- `apps/station` — the deployable Worker and the composed `Mailbox`
-  Durable Object; the only place core and plugin are wired together.
+  store, native HTTP binding, Pactium-backed `BlindRoomStore`, health,
+  capacity, revocation, contract version query.
+- `packages/plugin-cordinary` — the Cordinary `cordinary.mailbox.v1`
+  and `cordinary.room.v1` WebSocket listeners: canonical CBOR frames,
+  Ed25519 challenge/hello and blind-token room admission, SEND/RESULT,
+  DELIVER/ACK, DRAINED, room append/sync/snapshot, close codes,
+  hibernatable sockets.
+- `apps/station` — the deployable Worker and the composed `Mailbox` and
+  `BlindRoom` Durable Objects; the only place core and plugin are wired
+  together.
 - `scripts/station.mjs` — offline key/invitation/TLS/deploy CLI.
 - `scripts/check-version.mjs` — single version source check.
 - `scripts/interop.mjs` — local two-endpoint interop harness.
@@ -60,7 +62,7 @@ Implemented in this repository:
 
 Not implemented in this repository:
 
-- Any compatibility listener beyond `cordinary.mailbox.v1`.
+- Any compatibility listener beyond `cordinary.mailbox.v1` and `cordinary.room.v1`.
 - Multi-node clustering, replication, failover, or a runtime plugin host.
 
 ## 3. 验证 (Verification)

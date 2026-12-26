@@ -4,9 +4,10 @@
   "private": true,
   "license": "AGPL-3.0-or-later",
   "type": "module",
-  "description": "The deployable BadTower station Worker: the only composition of station-core and the Cordinary mailbox listener.",
+  "description": "The deployable BadTower station Worker: the only composition of station-core and the Cordinary compatibility plugin.",
   "dependencies": {
     "@badtower/station-core": "*",
-    "@badtower/plugin-cordinary-mailbox": "*"
+    "@badtower/plugin-cordinary": "*",
+    "pactium": "file:../../../../Meshrix-Platform/Pactium"
   }
 }

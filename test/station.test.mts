@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 // The pinned .dev.vars parser: dotenv 16.3.1, the exact version the
@@ -453,7 +454,7 @@ describe("station.mjs cloudflare-deploy", () => {
       { mode: 0o755 },
     );
     const out = await run(
-      ["cloudflare-deploy", "--dir", dir, "--domain", "station.example"],
+      ["cloudflare-deploy", "--dir", dir, "--domain", "station.example", "--name", "relay-b"],
       { PATH: `${binDir}${path.delimiter}${process.env.PATH}` },
     );
     expect(out).toContain("deployed to cloudflare");
@@ -466,6 +467,22 @@ describe("station.mjs cloudflare-deploy", () => {
     expect(fs.existsSync(path.join(repo, config))).toBe(false); // removed after deploy
     expect(argv).toContain("--domains");
     expect(argv).toContain("station.example");
+    expect(argv[argv.indexOf("--name") + 1]).toBe("relay-b");
+  }, TEST_TIMEOUT);
+
+  it("selects a Worker without changing its configured routes", async () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, ".dev.vars"), "");
+    const argvLog = path.join(dir, "argv");
+    const args = ["cloudflare-deploy", "--dir", dir, "--name"];
+    await run([...args, "relay-a"], { PATH: stubNpx(`#!/bin/sh\nprintf '%s\\n' "$@" > '${argvLog}'\n`) });
+    const argv = fs.readFileSync(argvLog, "utf8").trimEnd().split("\n");
+    expect(argv[argv.indexOf("--name") + 1]).toBe("relay-a");
+    expect(argv[argv.indexOf("-c") + 1]).toBe(path.join("apps", "station", "wrangler.jsonc"));
+    expect(argv).not.toContain("--domains");
+    const rejected = await spawnCmd("node", [STATION, ...args, "not.a-worker"], { PATH: stubNpx("#!/bin/sh\nexit 2\n") });
+    expect(rejected.status).toBe(1);
+    expect(rejected.stderr).toMatch(/--name has unsafe characters/);
   }, TEST_TIMEOUT);
 
   it("removes the generated config when the Wrangler child fails", async () => {
@@ -511,5 +528,127 @@ describe("station.mjs tls", () => {
     expect(text).toContain("DNS:station.test");
     expect((fs.statSync(path.join(tlsDir, "ca.key")).mode & 0o777)).toBe(0o600);
     expect((fs.statSync(path.join(tlsDir, "server.key")).mode & 0o777)).toBe(0o600);
+  }, TEST_TIMEOUT);
+});
+
+describe("station.mjs check-config and revocation-mint", () => {
+  it("validates a freshly initialized station config and rejects mismatched keys or plan limits", async () => {
+    const dir = path.join(tempDir(), "station");
+    await run(["init", "--dir", dir]);
+    const ok = await run(["check-config", "--dir", dir]);
+    expect(ok).toContain("config valid (plan=free capacity_bytes=1000000000)");
+    const paid = await run(["check-config", "--dir", dir, "--plan", "paid", "--capacity", "5000000000"]);
+    expect(paid).toContain("config valid (plan=paid capacity_bytes=5000000000)");
+    await expectRefusal(
+      ["check-config", "--dir", dir, "--plan", "free", "--capacity", "2000000000"],
+      /exceeds free plan limit/,
+    );
+    fs.writeFileSync(path.join(dir, ".dev.vars"), `BADTOWER_STATION_KEY=${Buffer.from(randomBytes(32)).toString("base64url")}\n`, { mode: 0o600 });
+    await expectRefusal(["check-config", "--dir", dir], /does not match station\.key/);
+  }, TEST_TIMEOUT);
+
+  it("mints a 48-byte btr1 revocation body to stdout hex or a mode-0600 file", async () => {
+    const dir = path.join(tempDir(), "station");
+    await run(["init", "--dir", dir]);
+    const mailboxId = Buffer.from(randomBytes(16));
+    const hex = mailboxId.toString("hex");
+    const stdoutHex = (await run(["revocation-mint", "--dir", dir, "--mailbox", hex])).trim();
+    const raw = Buffer.from(stdoutHex, "hex");
+    expect(raw).toHaveLength(48);
+    expect(raw.subarray(0, 16)).toEqual(mailboxId);
+    const key = Buffer.from(fs.readFileSync(path.join(dir, "station.key"), "utf8").trim(), "base64url");
+    const expected = createHmac("sha256", key)
+      .update(Buffer.concat([Buffer.from("btr1"), mailboxId]))
+      .digest();
+    expect(raw.subarray(16)).toEqual(expected);
+
+    const out = path.join(dir, "revoke.bin");
+    await run(["revocation-mint", "--dir", dir, "--mailbox", hex, "--out", out]);
+    expect(fs.readFileSync(out)).toEqual(raw);
+    expect((fs.statSync(out).mode & 0o777)).toBe(0o600);
+  }, TEST_TIMEOUT);
+});
+
+describe("station.mjs native", () => {
+  it("drives version, reserve, submit, claim, settle and capacity over HTTPS and enforces 0600 credentials", async () => {
+    const dir = path.join(tempDir(), "station");
+    await run(["init", "--dir", dir]);
+    await run(["tls", "--dir", dir, "--ip", "127.0.0.1"]);
+    const cred = path.join(dir, "alice.invitation");
+    await run(["invite", "--dir", dir, "--out", cred]);
+    const ca = path.join(dir, "tls", "ca.crt");
+    const serverKey = fs.readFileSync(path.join(dir, "tls", "server.key"));
+    const serverCrt = fs.readFileSync(path.join(dir, "tls", "server.crt"));
+    const subjectHex = Buffer.from(randomBytes(32)).toString("hex");
+    const handleHex = Buffer.from(randomBytes(32)).toString("hex");
+    const packetFile = path.join(dir, "pkt.bin");
+    fs.writeFileSync(packetFile, Buffer.from("opaque-bytes"));
+
+    const server = https.createServer({ key: serverKey, cert: serverCrt }, (req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const body = Buffer.concat(chunks);
+        if (req.method === "GET" && req.url === "/v1/native/version") {
+          res.writeHead(200, { "Content-Type": "application/octet-stream" });
+          res.end(Buffer.from([0, 1, 0, 0, 0, 0, 0, 0]));
+        } else if (req.method === "POST" && req.url === "/v1/native/reserve" && body.length === 32) {
+          res.writeHead(200);
+          res.end();
+        } else if (req.method === "POST" && req.url === "/v1/native/submit" && body.length > 32) {
+          res.writeHead(200, { "Content-Type": "application/octet-stream" });
+          res.end(Buffer.from([0, 255]));
+        } else if (req.method === "POST" && req.url === "/v1/native/claim") {
+          const out = Buffer.alloc(1 + 8 + 32 + 4 + 12);
+          out[0] = 1;
+          out.writeBigUInt64BE(42n, 1);
+          Buffer.from(handleHex, "hex").copy(out, 9);
+          out.writeUInt32BE(12, 41);
+          Buffer.from("opaque-bytes").copy(out, 45);
+          res.writeHead(200, { "Content-Type": "application/octet-stream" });
+          res.end(out);
+        } else if (req.method === "POST" && req.url === "/v1/native/settle") {
+          res.writeHead(204);
+          res.end();
+        } else if (req.method === "GET" && req.url === "/v1/native/capacity") {
+          const out = Buffer.alloc(16);
+          out.writeBigUInt64BE(1_000_000_000n, 0);
+          out.writeBigUInt64BE(16_384n, 8);
+          res.writeHead(200, { "Content-Type": "application/octet-stream" });
+          res.end(out);
+        } else {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const port = (server.address() as { port: number }).port;
+    const url = `https://127.0.0.1:${port}`;
+    try {
+      expect((await run(["native", "version", "--station", url, "--credential-file", cred, "--ca", ca])).trim())
+        .toBe("contract=1.0 revision=0");
+      expect((await run(["native", "reserve", "--station", url, "--credential-file", cred, "--ca", ca, "--subject", subjectHex])).trim())
+        .toBe("bound");
+      expect((await run(["native", "submit", "--station", url, "--credential-file", cred, "--ca", ca, "--handle", handleHex, "--packet-file", packetFile])).trim())
+        .toBe("outcome=0 reason=255");
+      expect((await run(["native", "claim", "--station", url, "--credential-file", cred, "--ca", ca])).trim())
+        .toBe(`sequence=42 handle=${handleHex} bytes=12`);
+      expect((await run(["native", "settle", "--station", url, "--credential-file", cred, "--ca", ca, "--sequences", "42"])).trim())
+        .toBe("settled");
+      expect((await run(["native", "capacity", "--station", url, "--credential-file", cred, "--ca", ca])).trim())
+        .toBe("capacity_bytes=1000000000 database_bytes=16384");
+
+      const looseCred = path.join(dir, "loose.invitation");
+      fs.writeFileSync(looseCred, fs.readFileSync(cred), { mode: 0o644 });
+      fs.chmodSync(looseCred, 0o644);
+      await expectRefusal(
+        ["native", "version", "--station", url, "--credential-file", looseCred, "--ca", ca],
+        /must be mode 0600/,
+      );
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   }, TEST_TIMEOUT);
 });

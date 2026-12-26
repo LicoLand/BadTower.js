@@ -28,6 +28,7 @@ export default defineConfig({
           name: "workers",
           include: [
             "test/mailbox.test.ts",
+            "test/blind-room.test.ts",
             "test/composition.test.ts",
             "test/metrics.test.ts",
           ],

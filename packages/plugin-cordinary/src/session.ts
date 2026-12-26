@@ -5,8 +5,18 @@
  * device-signature binding, and its close codes; every storage decision
  * goes through the core store API and nothing else.
  *
- * All per-socket state lives in the WebSocket attachment so the object
- * stays hibernatable.
+ * High-performance pipelining:
+ * - Concurrent sliding-window SEND/RESULT (up to 16 in flight) coalesces
+ *   same-target bursts arriving within the same microtask into a single
+ *   cross-mailbox `submitBatchTo` RPC (single SQLite transaction on the
+ *   target mailbox, with per-item fallback on transient capacity overflow).
+ * - Coalesced DELIVER/ACK batching folds ACK bursts on the same socket
+ *   within one microtask into a single `listenerSettle` SQLite transaction
+ *   and one `serializeAttachment` + `fill` pass.
+ *
+ * All durable per-socket state lives in the WebSocket attachment and all
+ * coalesced queues drain within the active microtask turn, preserving
+ * Cloudflare Durable Object WebSocket Hibernation (zero idle compute cost).
  */
 import { CborError } from "./transport/cbor";
 import {
@@ -17,6 +27,7 @@ import {
 } from "./frames";
 import {
   IN_FLIGHT_WINDOW,
+  toHex,
   type MailboxStore,
   type SubmitResult,
 } from "@badtower/station-core";
@@ -41,12 +52,28 @@ type Attachment =
   | { state: "challenged"; nonce: Uint8Array; notAfter: number }
   | { state: "ready"; inflight: number[] };
 
+type PendingSendEntry = {
+  handle: Uint8Array;
+  body: Uint8Array;
+  resolve: (result: SubmitResult) => void;
+};
+
+type PendingAckBatch = {
+  sequences: Set<number>;
+  promise: Promise<void>;
+};
+
 export type CordinaryMailboxDeps = {
   ctx: DurableObjectState;
   store: MailboxStore;
   mailboxId(): Uint8Array;
   /** Route one packet to its target mailbox (first 16 handle bytes). */
   submitTo(target: Uint8Array, handle: Uint8Array, body: Uint8Array): Promise<SubmitResult>;
+  /** Optional single-transaction batch submit for same-target SEND bursts. */
+  submitBatchTo?(
+    target: Uint8Array,
+    items: ReadonlyArray<{ handle: Uint8Array; body: Uint8Array }>,
+  ): Promise<SubmitResult>;
 };
 
 /** Whether a request is this listener's `/v1/mailbox` upgrade. */
@@ -78,6 +105,11 @@ function resultFrame(requestId: number, result: SubmitResult): StationFrame {
 
 export class CordinaryMailbox {
   private pendingSends = 0;
+  private readonly sendBatches = new Map<
+    string,
+    { target: Uint8Array; entries: PendingSendEntry[]; scheduled: boolean }
+  >();
+  private readonly ackBatches = new Map<WebSocket, PendingAckBatch>();
 
   constructor(private readonly deps: CordinaryMailboxDeps) {}
 
@@ -97,6 +129,7 @@ export class CordinaryMailbox {
   }
 
   private close(ws: WebSocket, code: number): void {
+    this.ackBatches.delete(ws);
     try {
       ws.close(code, "");
     } catch {
@@ -134,6 +167,7 @@ export class CordinaryMailbox {
 
   /** The mailbox was revoked: close every socket with the revoked code. */
   revoked(): void {
+    this.ackBatches.clear();
     for (const ws of this.deps.ctx.getWebSockets()) {
       this.close(ws, CLOSE_REVOKED);
     }
@@ -223,10 +257,6 @@ export class CordinaryMailbox {
       this.close(ws, CLOSE_POLICY);
       return;
     }
-    // The recorded transport owns recipient access: a mailbox bound
-    // through another surface answers this listener as if unbound,
-    // even when HELLO proves the same subject — and an unrecorded
-    // binding admits nothing until a verified bind records one.
     if (this.deps.store.boundVia() !== "listener") {
       this.close(ws, CLOSE_POLICY);
       return;
@@ -239,6 +269,105 @@ export class CordinaryMailbox {
     }
     this.send(ws, { kind: "ready", mailboxId: this.deps.mailboxId() });
     this.fill(ws, { state: "ready", inflight: [] });
+  }
+
+  private enqueueSubmit(
+    target: Uint8Array,
+    handle: Uint8Array,
+    body: Uint8Array,
+  ): Promise<SubmitResult> {
+    if (this.deps.submitBatchTo === undefined) {
+      return this.deps.submitTo(target, handle, body);
+    }
+    const key = toHex(target);
+    let batch = this.sendBatches.get(key);
+    if (batch === undefined) {
+      batch = { target, entries: [], scheduled: false };
+      this.sendBatches.set(key, batch);
+    }
+    const current = batch;
+    return new Promise<SubmitResult>((resolve) => {
+      current.entries.push({ handle, body, resolve });
+      if (!current.scheduled) {
+        current.scheduled = true;
+        queueMicrotask(() => {
+          void this.flushSendBatch(key);
+        });
+      }
+    });
+  }
+
+  private async flushSendBatch(key: string): Promise<void> {
+    const batch = this.sendBatches.get(key);
+    if (batch === undefined) return;
+    this.sendBatches.delete(key);
+    const { target, entries } = batch;
+    if (entries.length === 1) {
+      const only = entries[0]!;
+      try {
+        only.resolve(await this.deps.submitTo(target, only.handle, only.body));
+      } catch {
+        only.resolve({ outcome: "transient", reason: "internal-unavailable" });
+      }
+      return;
+    }
+    try {
+      const result = await this.deps.submitBatchTo!(
+        target,
+        entries.map((e) => ({ handle: e.handle, body: e.body })),
+      );
+      if (result.outcome === "transient" && result.reason === "mailbox-full") {
+        // Fall back individually so earlier packets that do fit still
+        // commit while overflowing items answer transient mailbox-full.
+        for (const entry of entries) {
+          try {
+            entry.resolve(await this.deps.submitTo(target, entry.handle, entry.body));
+          } catch {
+            entry.resolve({ outcome: "transient", reason: "internal-unavailable" });
+          }
+        }
+        return;
+      }
+      for (const entry of entries) entry.resolve(result);
+    } catch {
+      for (const entry of entries) {
+        entry.resolve({ outcome: "transient", reason: "internal-unavailable" });
+      }
+    }
+  }
+
+  private enqueueAck(ws: WebSocket, sequence: number): Promise<void> {
+    let pending = this.ackBatches.get(ws);
+    if (pending === undefined) {
+      const sequences = new Set<number>([sequence]);
+      const promise = new Promise<void>((resolve) => {
+        queueMicrotask(() => {
+          this.ackBatches.delete(ws);
+          try {
+            const current = this.attachment(ws);
+            if (current.state === "ready") {
+              const valid = [...sequences].filter((seq) => current.inflight.includes(seq));
+              if (valid.length > 0) {
+                this.deps.store.listenerSettle(valid);
+                const settled = new Set(valid);
+                current.inflight = current.inflight.filter((seq) => !settled.has(seq));
+                ws.serializeAttachment(current);
+                this.fill(ws, current);
+              }
+            }
+          } catch {
+            // Socket closed before microtask ran; unsettled packets replay on reconnect.
+          } finally {
+            resolve();
+          }
+        });
+      });
+      pending = { sequences, promise };
+      this.ackBatches.set(ws, pending);
+    } else {
+      pending.sequences.add(sequence);
+    }
+    return pending.promise;
   }
 
   private async onReady(
@@ -257,7 +386,7 @@ export class CordinaryMailbox {
           return;
         }
         try {
-          const result = await this.deps.submitTo(
+          const result = await this.enqueueSubmit(
             frame.handle.slice(0, 16),
             frame.handle,
             frame.packet,
@@ -281,12 +410,7 @@ export class CordinaryMailbox {
         // in-flight set is ignored, so it can never delete a newer
         // packet or interfere with another session's deliveries.
         if (!attachment.inflight.includes(frame.sequence)) return;
-        this.deps.store.listenerSettle([frame.sequence]);
-        attachment.inflight = attachment.inflight.filter(
-          (sequence) => sequence !== frame.sequence,
-        );
-        ws.serializeAttachment(attachment);
-        this.fill(ws, attachment);
+        await this.enqueueAck(ws, frame.sequence);
         return;
       }
       default:

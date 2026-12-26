@@ -31,19 +31,19 @@ const importSpecifiers = (file: string): string[] => {
 };
 
 const CORE = sources("packages/station-core/src");
-const PLUGIN = sources("packages/plugin-cordinary-mailbox/src");
+const PLUGIN = sources("packages/plugin-cordinary/src");
 
 describe("station-core boundary", () => {
   it("imports no plugin or app code", () => {
     for (const file of CORE) {
       for (const specifier of importSpecifiers(file)) {
-        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/plugin-cordinary|apps\//);
+        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/plugin-cordinary|plugin-licoarc|apps\//);
       }
     }
   });
 
   it("carries no listener protocol vocabulary", () => {
-    const hits = grep(CORE, /cordinary|cbor|mailbox\.v1|Sec-WebSocket-Protocol|Ed25519/i);
+    const hits = grep(CORE, /cordinary|licoarc|cbor|mailbox\.v1|room\.v1|Sec-WebSocket-Protocol|Ed25519/i);
     expect(hits).toEqual([]);
   });
 });
@@ -52,7 +52,7 @@ describe("plugin boundary", () => {
   it("reaches only the core public API, never the app or a Cordinary checkout", () => {
     for (const file of PLUGIN) {
       for (const specifier of importSpecifiers(file)) {
-        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/apps\/|Cordinary|cordinary-(rust|client|cli)/i);
+        expect(specifier, `${file} imports ${specifier}`).not.toMatch(/apps\/|Cordinary|cordinary-(rust|client|cli)|LicoArc|licoarc-(rust|client|cli)/i);
       }
     }
   });

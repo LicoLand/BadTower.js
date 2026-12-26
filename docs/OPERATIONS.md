@@ -27,6 +27,15 @@ Private outputs may not land at arbitrary repository-relative paths:
 they sit under `data/` or `secrets/` (both ignored by git and the
 image); the documented place is `data/`.
 
+## Config check, revocation minting, and native CLI
+
+```sh
+npm run station -- check-config --dir ~/private/badtower [--plan free|paid] [--capacity BYTES]
+npm run station -- revocation-mint --dir ~/private/badtower --mailbox HEX [--out FILE]
+npm run station -- native <version|reserve|submit|claim|settle|capacity> \
+  --station https://station.example --credential-file FILE [--ca PEM] ...
+```
+
 ## Revocation
 
 ```sh
@@ -45,12 +54,13 @@ under `<dir>/tls/` via openssl; private keys 0600.
 ## Cloudflare deploy
 
 ```sh
-npm run station -- cloudflare-deploy --dir ~/private/badtower [--domain NAME]
+npm run station -- cloudflare-deploy --dir ~/private/badtower [--name WORKER] [--domain NAME]
 ```
 
 Deploys with `wrangler deploy --secrets-file .dev.vars` (uploads
 `BADTOWER_STATION_KEY` and `BADTOWER_METRICS_KEY` from the file, never
-argv). `--domain` writes a temporary `wrangler.deploy-<pid>.jsonc`
+argv). `--name` selects the Worker independently of its domain; omitting it
+uses the configured Worker name. `--domain` writes a temporary `wrangler.deploy-<pid>.jsonc`
 beside the original — `main` is relative to the config file — with
 `workers_dev` disabled, deploys it with `--domains NAME`, then deletes
 it whether the deploy succeeds or fails. Uses the operator's existing

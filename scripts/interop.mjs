@@ -2,7 +2,7 @@
 /**
  * Two-endpoint interoperability run against a local Station.
  *
- * This is the CI proof that the published `cordinary-client` can use the
+ * This is the CI proof that `cordinary-client` can use the
  * Station end to end: it mints two invitations, enrolls two independent
  * endpoints (registration + CHALLENGE/HELLO handshake), sends while the
  * peer is offline, then drains the peer's mailbox and compares the
@@ -14,7 +14,7 @@
  *   - openssl on PATH (station.mjs tls)
  *   - npm dependencies installed (the installed wrangler bin runs under
  *     this Node, so it works the same on every platform)
- *   - the published cordinary-client binary on PATH, or CORDINARY_CLIENT
+ *   - the cordinary-client binary on PATH, or CORDINARY_CLIENT
  *
  * Usage:
  *   node scripts/interop.mjs
