@@ -515,13 +515,28 @@ function cmdTls({ flags }) {
   const extFile = privateChild(tlsDir, "server.ext");
   privateChild(tlsDir, "ca.srl");
   run("openssl", ["ecparam", "-genkey", "-name", "P-256", "-noout", "-out", caKey]);
-  run("openssl", ["req", "-x509", "-new", "-key", caKey, "-sha256", "-days", "3650",
-    "-subj", "/CN=BadTower Station Private CA", "-out", caCrt]);
+  run("openssl", [
+    "req", "-x509", "-new", "-key", caKey, "-sha256", "-days", "3650",
+    "-subj", "/CN=BadTower Station Private CA",
+    "-addext", "basicConstraints=critical,CA:TRUE",
+    "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+    "-addext", "subjectKeyIdentifier=hash",
+    "-addext", "authorityKeyIdentifier=keyid:always,issuer",
+    "-out", caCrt,
+  ]);
   run("openssl", ["ecparam", "-genkey", "-name", "P-256", "-noout", "-out", serverKey]);
   run("openssl", ["req", "-new", "-key", serverKey, "-subj", `/CN=${dns ?? ip}`, "-out", serverCsr]);
   const sans = [`IP:${ip}`];
   if (dns !== undefined) sans.push(`DNS:${dns}`);
-  fs.writeFileSync(extFile, `subjectAltName=${sans.join(",")}\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n`);
+  fs.writeFileSync(
+    extFile,
+    `subjectAltName=${sans.join(",")}\n` +
+      `basicConstraints=critical,CA:FALSE\n` +
+      `keyUsage=critical,digitalSignature\n` +
+      `extendedKeyUsage=serverAuth\n` +
+      `subjectKeyIdentifier=hash\n` +
+      `authorityKeyIdentifier=keyid,issuer\n`,
+  );
   run("openssl", ["x509", "-req", "-in", serverCsr, "-CA", caCrt, "-CAkey", caKey,
     "-CAcreateserial", "-sha256", "-days", "825", "-extfile", extFile, "-out", serverCrt]);
   fs.rmSync(serverCsr);

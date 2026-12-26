@@ -518,14 +518,20 @@ describe("station.mjs tls", () => {
     const tlsDir = path.join(dir, "tls");
     const verify = await openssl([
       "verify",
+      "-x509_strict",
       "-CAfile",
       path.join(tlsDir, "ca.crt"),
       path.join(tlsDir, "server.crt"),
     ]);
     expect(verify).toContain("OK");
+    const caText = await openssl(["x509", "-in", path.join(tlsDir, "ca.crt"), "-text", "-noout"]);
+    expect(caText).toContain("CA:TRUE");
+    expect(caText).toContain("X509v3 Subject Key Identifier");
     const text = await openssl(["x509", "-in", path.join(tlsDir, "server.crt"), "-text", "-noout"]);
     expect(text).toContain("IP Address:127.0.0.1");
     expect(text).toContain("DNS:station.test");
+    expect(text).toContain("X509v3 Subject Key Identifier");
+    expect(text).toContain("X509v3 Authority Key Identifier");
     expect((fs.statSync(path.join(tlsDir, "ca.key")).mode & 0o777)).toBe(0o600);
     expect((fs.statSync(path.join(tlsDir, "server.key")).mode & 0o777)).toBe(0o600);
   }, TEST_TIMEOUT);
