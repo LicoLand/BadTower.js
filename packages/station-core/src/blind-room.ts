@@ -63,9 +63,22 @@ const D_DAG_EVENT_HASH = utf8Encode("PACTIUM-V1/DAG/EVENT\0");
 const D_SNAPSHOT_NEXT_STATE = utf8Encode("PACTIUM-V1/SNAPSHOT/NEXT-STATE-ROOT\0");
 const HEX_64 = /^[0-9a-f]{64}$/u;
 const SCOPE = "blind-room";
+const SEQ_SCOPE = "blind-room:seq";
 const META_KEY = "meta";
 const SNAPSHOT_KEY = "latest-snapshot";
 const EVENT_PREFIX = "event:";
+
+function padSeq(seq: number): string {
+  return String(Math.max(0, Math.floor(seq))).padStart(12, "0");
+}
+
+function sameSortedStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export type BlindRoomFailureClass =
   | "invalid-request"
@@ -162,6 +175,8 @@ interface PersistedEventIndex {
   readonly blobCid: string;
   readonly stateRootHex: string;
   readonly envelopeBlobCid?: string;
+  /** True when this event merged/advanced the room to a single tip, so every prior seq is an ancestor. */
+  readonly coversAllPrior?: boolean;
 }
 
 interface PersistedSnapshotIndex {
@@ -181,6 +196,8 @@ interface PersistedRoomMeta {
   readonly epoch: number;
   readonly stateRootHex: string;
   readonly nextSeq: number;
+  readonly firstSeq?: number;
+  readonly eventCount?: number;
   readonly headHashesHex: string[];
   readonly writeTokenKeyHex: string | null;
   readonly epochAuthKeyHex: string | null;
@@ -689,10 +706,10 @@ export class BlindRoomStore {
       }
     }
 
-    // Verify causal Hash-DAG parent linkage (prevents orphan forks / split views).
+    // Verify causal Hash-DAG parent linkage via O(1) indexed hash lookup (no full-table scan).
     const parentSet = new Set<string>();
-    const existingKeys = await this.listEventKeys();
-    const hasExistingEvents = existingKeys.length > 0 || meta.headHashesHex.length > 0;
+    const currentEventCount = meta.eventCount ?? (meta.nextSeq > 1 ? 1 : 0);
+    const hasExistingEvents = currentEventCount > 0 || meta.headHashesHex.length > 0;
     if (hasExistingEvents && input.parentHashes.length === 0) {
       return {
         ok: false,
@@ -709,14 +726,16 @@ export class BlindRoomStore {
         return { ok: false, failure: "fork-or-parent-conflict", reason: "duplicate parent hash" };
       }
       parentSet.add(hex);
-      const existsInEvents = existingKeys.includes(`${EVENT_PREFIX}${hex}`);
       const existsInHeads = meta.headHashesHex.includes(hex);
-      if (!existsInEvents && !existsInHeads) {
-        return {
-          ok: false,
-          failure: "fork-or-parent-conflict",
-          reason: `missing parent ${hex}`,
-        };
+      if (!existsInHeads) {
+        const existsInEvents = (await this.getEventIndexByHash(hex)) !== null;
+        if (!existsInEvents) {
+          return {
+            ok: false,
+            failure: "fork-or-parent-conflict",
+            reason: `missing parent ${hex}`,
+          };
+        }
       }
     }
 
@@ -746,6 +765,10 @@ export class BlindRoomStore {
       envelopeBlobCid = String(envRec.cid);
     }
 
+    const updatedHeads = meta.headHashesHex.filter((h) => !parentSet.has(h));
+    if (!updatedHeads.includes(eventHashHex)) updatedHeads.push(eventHashHex);
+    updatedHeads.sort();
+
     const sortedParentHex = [...parentSet].sort();
     const eventIndex: PersistedEventIndex = {
       deliverySequence,
@@ -755,19 +778,21 @@ export class BlindRoomStore {
       payloadCidHex: bytesToHex(input.payloadCid),
       blobCid,
       stateRootHex: meta.stateRootHex,
+      coversAllPrior: updatedHeads.length === 1,
       ...(envelopeBlobCid !== undefined ? { envelopeBlobCid } : {}),
     };
     await this.storage.putProtocolObject(SCOPE, `${EVENT_PREFIX}${eventHashHex}`, eventIndex);
-    this.meter?.rowsWritten("submit", 1);
+    await this.storage.putProtocolObject(SEQ_SCOPE, padSeq(deliverySequence), eventHashHex);
+    this.meter?.rowsWritten("submit", 2);
 
-    const updatedHeads = meta.headHashesHex.filter((h) => !parentSet.has(h));
-    if (!updatedHeads.includes(eventHashHex)) updatedHeads.push(eventHashHex);
-    updatedHeads.sort();
-
+    const priorCount = meta.eventCount ?? (meta.nextSeq > 1 ? (await this.listEventKeys()).length - 1 : 0);
+    const nextFirstSeq = priorCount === 0 ? deliverySequence : (meta.firstSeq ?? 1);
     const updatedMeta: PersistedRoomMeta = {
       ...meta,
       epoch: input.epoch,
       nextSeq: deliverySequence + 1,
+      firstSeq: nextFirstSeq,
+      eventCount: Math.max(0, priorCount) + 1,
       headHashesHex: updatedHeads,
       writeTokenKeyHex: nextWriteTokenKeyHex,
       epochAuthKeyHex: nextEpochAuthKeyHex,
@@ -951,12 +976,19 @@ export class BlindRoomStore {
 
     // Prune folded intermediate events when snapshotPolicy.pruneIntermediateDeltas is enabled.
     let prunedEvents = 0;
-    if (meta.policy?.snapshotPolicy.pruneIntermediateDeltas ?? true) {
+    const shouldPrune = meta.policy?.snapshotPolicy.pruneIntermediateDeltas ?? true;
+    if (shouldPrune) {
       const eventKeys = await this.listEventKeys();
       for (const key of eventKeys) {
         if (this.storage.deleteProtocolObject) {
           await this.storage.deleteProtocolObject(SCOPE, key);
           prunedEvents += 1;
+        }
+      }
+      const seqKeys = await this.listSeqKeys();
+      for (const seqKey of seqKeys) {
+        if (this.storage.deleteProtocolObject) {
+          await this.storage.deleteProtocolObject(SEQ_SCOPE, seqKey);
         }
       }
     }
@@ -966,6 +998,7 @@ export class BlindRoomStore {
       ...meta,
       stateRootHex: bytesToHex(input.nextStateRoot),
       headHashesHex: [snapshotHeadHex],
+      ...(shouldPrune ? { firstSeq: meta.nextSeq, eventCount: 0 } : {}),
       trackedBlobBytes: meta.trackedBlobBytes + addedBytes,
     };
     await this.saveMeta(updatedMeta);
@@ -989,6 +1022,11 @@ export class BlindRoomStore {
 
   /**
    * Sync missing causal events and latest verified snapshot after `knownHeads`.
+   *
+   * Uses indexed sequence & hash lookups (`O(limit)` for linear/merged backlogs)
+   * and returns the exact causal frontier (`headHashes` / `stateRoot`) of the
+   * delivered page whenever `hasMore` is true so a syncing client never persists
+   * unreceived future heads or skips ancestors when >256 unseen events exist.
    */
   async syncBinary(input: {
     knownHeads: readonly Uint8Array[];
@@ -999,10 +1037,11 @@ export class BlindRoomStore {
     events: StoredBinaryRoomEvent[];
     headHashes: Uint8Array[];
     stateRoot: Uint8Array;
+    hasMore: boolean;
   }> {
     const meta = await this.loadMeta();
     if (meta === null || !meta.initialized || meta.revoked) {
-      return { snapshot: null, events: [], headHashes: [], stateRoot: ZERO_ROOT_32 };
+      return { snapshot: null, events: [], headHashes: [], stateRoot: ZERO_ROOT_32, hasMore: false };
     }
 
     let snapshot: StoredBinaryRoomSnapshot | null = null;
@@ -1027,36 +1066,188 @@ export class BlindRoomStore {
       }
     }
 
-    const keys = await this.listEventKeys();
-    const byHash = new Map<string, PersistedEventIndex>();
-    for (const key of keys) {
-      const idx = (await this.storage.getProtocolObject(SCOPE, key, null)) as PersistedEventIndex | null;
-      if (idx !== null) byHash.set(idx.eventHashHex, idx);
-    }
-    this.meter?.rowsRead("claim", byHash.size);
+    const knownHeadsHex = [...new Set(input.knownHeads.map(bytesToHex))].sort();
+    const sortedMetaHeads = [...meta.headHashesHex].sort();
 
-    // Collect knownHeads and all their ancestors so we only send missing causal events.
+    // O(1) fast path: room has no unpruned events or client already holds all current heads.
+    const firstSeq = meta.firstSeq ?? 1;
+    const hasUnprunedEvents = meta.nextSeq > firstSeq && (meta.eventCount ?? 1) > 0;
+    if (
+      !hasUnprunedEvents ||
+      (sortedMetaHeads.length > 0 && sameSortedStrings(knownHeadsHex, sortedMetaHeads))
+    ) {
+      return {
+        snapshot,
+        events: [],
+        headHashes: meta.headHashesHex.map(hexToBytes),
+        stateRoot: hexToBytes(meta.stateRootHex),
+        hasMore: false,
+      };
+    }
+
+    const pageLimit = Math.max(0, Math.min(256, Math.floor(input.limit)));
     const known = new Set<string>();
-    const queue = input.knownHeads.map(bytesToHex);
-    while (queue.length > 0) {
-      const h = queue.pop()!;
-      if (known.has(h)) continue;
+    const nodeCache = new Map<string, PersistedEventIndex>();
+    let rowsRead = 0;
+
+    const loadByHash = async (hashHex: string): Promise<PersistedEventIndex | null> => {
+      const cached = nodeCache.get(hashHex);
+      if (cached !== undefined) return cached;
+      const loaded = await this.getEventIndexByHash(hashHex);
+      rowsRead += 1;
+      if (loaded !== null) nodeCache.set(hashHex, loaded);
+      return loaded;
+    };
+
+    // Walk ancestors of knownHeads using O(1) hash PK lookups, stopping any branch
+    // once it reaches a single-tip merge/linear event (`coversAllPrior === true`),
+    // since every sequence <= floorSeq is guaranteed to be a causal ancestor of knownHeads.
+    let floorSeq = firstSeq - 1;
+    let highestKnownSeq = -1;
+    let highestKnownStateRootHex: string | null = null;
+    const pendingWalk: string[] = [];
+    for (const h of knownHeadsHex) {
       known.add(h);
-      const node = byHash.get(h);
-      if (node) {
-        for (const p of node.parentHashesHex) {
-          if (!known.has(p)) queue.push(p);
+      const node = await loadByHash(h);
+      if (node !== null) {
+        if (node.deliverySequence > highestKnownSeq) {
+          highestKnownSeq = node.deliverySequence;
+          highestKnownStateRootHex = node.stateRootHex;
+        }
+        if (node.coversAllPrior) {
+          if (node.deliverySequence > floorSeq) floorSeq = node.deliverySequence;
+        } else {
+          pendingWalk.push(h);
+        }
+      }
+    }
+    while (pendingWalk.length > 0) {
+      const h = pendingWalk.pop()!;
+      const node = await loadByHash(h);
+      if (node === null || node.deliverySequence <= floorSeq) continue;
+      if (node.coversAllPrior) {
+        if (node.deliverySequence > floorSeq) floorSeq = node.deliverySequence;
+        continue;
+      }
+      for (const p of node.parentHashesHex) {
+        if (known.has(p)) continue;
+        known.add(p);
+        const parentNode = await loadByHash(p);
+        if (parentNode === null || parentNode.deliverySequence <= floorSeq) continue;
+        if (parentNode.coversAllPrior) {
+          if (parentNode.deliverySequence > floorSeq) floorSeq = parentNode.deliverySequence;
+        } else {
+          pendingWalk.push(p);
         }
       }
     }
 
-    const missing = [...byHash.values()]
-      .filter((e) => e.epoch >= input.fromEpoch && !known.has(e.eventHashHex))
-      .sort((a, b) => a.deliverySequence - b.deliverySequence)
-      .slice(0, Math.max(0, Math.min(256, input.limit)));
+    // Indexed sequence range scan starting at `max(firstSeq, floorSeq + 1)` — stops
+    // immediately after collecting `pageLimit + 1` missing events.
+    const startSeq = Math.max(firstSeq, floorSeq + 1);
+    const missingCandidates: PersistedEventIndex[] = [];
+    let sawMissingSeqIndex = false;
+    for (let seq = startSeq; seq < meta.nextSeq; seq += 1) {
+      const hashHex = (await this.storage.getProtocolObject(
+        SEQ_SCOPE,
+        padSeq(seq),
+        null,
+      )) as string | null;
+      rowsRead += 1;
+      if (hashHex === null) {
+        sawMissingSeqIndex = true;
+        continue;
+      }
+      if (known.has(hashHex)) continue;
+      const idx = await loadByHash(hashHex);
+      if (idx === null || idx.epoch < input.fromEpoch) continue;
+      missingCandidates.push(idx);
+      if (missingCandidates.length > pageLimit) break;
+    }
+
+    // Backwards-compatible fallback if an older pre-index database lacked SEQ_SCOPE rows.
+    if (sawMissingSeqIndex && missingCandidates.length <= pageLimit) {
+      const keys = await this.listEventKeys();
+      const byHash = new Map<string, PersistedEventIndex>();
+      for (const key of keys) {
+        const idx = (await this.storage.getProtocolObject(SCOPE, key, null)) as PersistedEventIndex | null;
+        rowsRead += 1;
+        if (idx !== null) byHash.set(idx.eventHashHex, idx);
+      }
+      const fallbackQueue = [...knownHeadsHex];
+      while (fallbackQueue.length > 0) {
+        const h = fallbackQueue.pop()!;
+        const node = byHash.get(h);
+        if (node) {
+          for (const p of node.parentHashesHex) {
+            if (!known.has(p)) {
+              known.add(p);
+              fallbackQueue.push(p);
+            }
+          }
+        }
+      }
+      missingCandidates.length = 0;
+      const sortedFallback = [...byHash.values()]
+        .filter((e) => e.epoch >= input.fromEpoch && !known.has(e.eventHashHex))
+        .sort((a, b) => a.deliverySequence - b.deliverySequence);
+      for (let i = 0; i < sortedFallback.length && i <= pageLimit; i += 1) {
+        missingCandidates.push(sortedFallback[i]!);
+      }
+    }
+
+    this.meter?.rowsRead("claim", rowsRead);
+
+    let hasMore = missingCandidates.length > pageLimit;
+    let delivered = hasMore ? missingCandidates.slice(0, pageLimit) : missingCandidates;
+
+    let responseHeadHashes: Uint8Array[];
+    let responseStateRoot: Uint8Array;
+
+    if (!hasMore) {
+      responseHeadHashes = meta.headHashesHex.map(hexToBytes);
+      responseStateRoot = hexToBytes(meta.stateRootHex);
+    } else {
+      // Compute the exact causal frontier of `known ∪ delivered` in topological order so
+      // clients never record unreceived future heads. Also keep frontier <= MAX_ROOM_PARENTS
+      // so the resulting ROOM_SYNC_DONE frame is always wire-valid.
+      const frontier = new Set<string>(
+        knownHeadsHex.length > 0
+          ? knownHeadsHex
+          : snapshot !== null && snapIndex !== null
+            ? [snapIndex.snapshotCidHex]
+            : [],
+      );
+      const boundedDelivered: PersistedEventIndex[] = [];
+      for (const idx of delivered) {
+        const nextFrontier = new Set(frontier);
+        for (const p of idx.parentHashesHex) nextFrontier.delete(p);
+        nextFrontier.add(idx.eventHashHex);
+        if (nextFrontier.size > MAX_ROOM_PARENTS && boundedDelivered.length > 0) {
+          hasMore = true;
+          break;
+        }
+        frontier.clear();
+        for (const h of nextFrontier) frontier.add(h);
+        boundedDelivered.push(idx);
+      }
+      delivered = boundedDelivered;
+      const frontierHex = [...frontier].sort().slice(0, MAX_ROOM_PARENTS);
+      responseHeadHashes = frontierHex.map(hexToBytes);
+      const lastDelivered = delivered.at(-1);
+      if (lastDelivered !== undefined) {
+        responseStateRoot = hexToBytes(lastDelivered.stateRootHex);
+      } else if (snapshot !== null) {
+        responseStateRoot = snapshot.nextStateRoot;
+      } else if (highestKnownStateRootHex !== null) {
+        responseStateRoot = hexToBytes(highestKnownStateRootHex);
+      } else {
+        responseStateRoot = ZERO_ROOT_32;
+      }
+    }
 
     const events: StoredBinaryRoomEvent[] = [];
-    for (const idx of missing) {
+    for (const idx of delivered) {
       const blob = await this.storage.getBlock(idx.blobCid);
       if (!blob?.bytes) continue;
       const envBlob = idx.envelopeBlobCid
@@ -1077,8 +1268,9 @@ export class BlindRoomStore {
     return {
       snapshot,
       events,
-      headHashes: meta.headHashesHex.map(hexToBytes),
-      stateRoot: hexToBytes(meta.stateRootHex),
+      headHashes: responseHeadHashes,
+      stateRoot: responseStateRoot,
+      hasMore,
     };
   }
 
@@ -1258,7 +1450,7 @@ export class BlindRoomStore {
         policyId: null,
       };
     }
-    const keys = await this.listEventKeys();
+    const eventCount = meta.eventCount ?? (await this.listEventKeys()).length;
     const snap = await this.storage.getProtocolObject(SCOPE, SNAPSHOT_KEY, null);
     return {
       initialized: meta.initialized,
@@ -1267,7 +1459,7 @@ export class BlindRoomStore {
       epoch: meta.epoch,
       stateRootHex: meta.stateRootHex,
       headHashesHex: meta.headHashesHex,
-      eventCount: keys.length,
+      eventCount,
       hasSnapshot: snap !== null,
       policyId: meta.policy?.policyId ?? null,
     };
@@ -1282,6 +1474,12 @@ export class BlindRoomStore {
         await this.storage.deleteProtocolObject(SCOPE, key);
       }
     }
+    const seqKeys = await this.listSeqKeys();
+    for (const seqKey of seqKeys) {
+      if (this.storage.deleteProtocolObject) {
+        await this.storage.deleteProtocolObject(SEQ_SCOPE, seqKey);
+      }
+    }
     if (this.storage.deleteProtocolObject) {
       await this.storage.deleteProtocolObject(SCOPE, SNAPSHOT_KEY);
     }
@@ -1292,23 +1490,38 @@ export class BlindRoomStore {
       epoch: existing?.epoch ?? 0,
       stateRootHex: bytesToHex(ZERO_ROOT_32),
       nextSeq: 1,
+      firstSeq: 1,
+      eventCount: 0,
       headHashesHex: [],
       writeTokenKeyHex: null,
       epochAuthKeyHex: null,
       policy: null,
       trackedBlobBytes: 0,
     });
-    this.meter?.rowsWritten("revoke", keys.length + 1);
+    this.meter?.rowsWritten("revoke", keys.length + seqKeys.length + 1);
   }
 
   async close(): Promise<void> {
     await this.storage.close();
   }
 
+  private async getEventIndexByHash(hashHex: string): Promise<PersistedEventIndex | null> {
+    return (await this.storage.getProtocolObject(
+      SCOPE,
+      `${EVENT_PREFIX}${hashHex}`,
+      null,
+    )) as PersistedEventIndex | null;
+  }
+
   private async listEventKeys(): Promise<string[]> {
     if (!this.storage.listProtocolObjectKeys) return [];
     const all = await this.storage.listProtocolObjectKeys(SCOPE);
     return all.filter((k) => k.startsWith(EVENT_PREFIX));
+  }
+
+  private async listSeqKeys(): Promise<string[]> {
+    if (!this.storage.listProtocolObjectKeys) return [];
+    return this.storage.listProtocolObjectKeys(SEQ_SCOPE);
   }
 }
 

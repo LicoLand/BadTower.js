@@ -40,6 +40,7 @@ import {
   hexToBytes,
   parseStrictCanonicalJson,
   protocolHash,
+  sha256Bytes,
   signEnvelope,
   splitSecret,
   utf8Encode,
@@ -606,6 +607,120 @@ describe("BlindRoomStore on pactium/storage/node-sqlite", () => {
         signers: [{ keyId: "alice", publicKey: k1.publicKey, secretKey: k1.secretKey }],
       });
       expect(sampleEnv.signatures).toHaveLength(1);
+    } finally {
+      await store.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("paginates >256 unseen events with exact frontier heads/stateRoot and O(limit) indexed lookup", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "badtower-blind-room-page-"));
+    const readCounts: number[] = [];
+    const { store } = createNodeSqliteBlindRoomStore({
+      dataDir: dir,
+      meter: {
+        rowsRead(op, count) {
+          if (op === "claim") readCounts.push(count);
+        },
+        rowsWritten() {},
+        observeStorage() {},
+      },
+    });
+    try {
+      const roomId = new Uint8Array(randomBytes(32));
+      const token = new Uint8Array(randomBytes(32));
+      const totalEvents = 310;
+      const genesis = await store.admitHello({
+        roomId,
+        epoch: 1,
+        stateRoot: new Uint8Array(32),
+        blindToken: token,
+      });
+      expect(genesis.ok).toBe(true);
+
+      // Build a 310-event backlog with an early concurrent branch (branch A & branch B)
+      // that stays unmerged across the 256-event page boundary.
+      const appendedHashes: Uint8Array[] = [];
+      let parentA: Uint8Array[] = [];
+      let parentB: Uint8Array[] = [];
+      for (let i = 1; i <= totalEvents; i += 1) {
+        const payload = new TextEncoder().encode(`opaque-event-${i}`);
+        const cid = sha256Bytes(payload);
+        let parents: Uint8Array[];
+        if (i === 1) {
+          parents = [];
+        } else if (i === 2) {
+          parents = [appendedHashes[0]!];
+        } else if (i === 3) {
+          parents = [appendedHashes[0]!];
+        } else if (i <= 100) {
+          parents = parentA;
+        } else {
+          parents = parentB;
+        }
+        const out = await store.appendBinaryEvent({
+          epoch: 1,
+          blindToken: token,
+          parentHashes: parents,
+          payloadCid: cid,
+          encryptedEvent: payload,
+        });
+        expect(out.ok).toBe(true);
+        if (!out.ok) throw new Error(out.reason);
+        appendedHashes.push(out.event.eventHash);
+        if (i === 1) {
+          parentA = [out.event.eventHash];
+          parentB = [out.event.eventHash];
+        } else if (i === 2 || (i >= 4 && i <= 100)) {
+          parentA = [out.event.eventHash];
+        } else {
+          parentB = [out.event.eventHash];
+        }
+      }
+
+      const globalHeadHexes = [bytesToHex(parentA[0]!), bytesToHex(parentB[0]!)].sort();
+      const info = await store.info();
+      expect(info.eventCount).toBe(totalEvents);
+      expect([...info.headHashesHex].sort()).toEqual(globalHeadHexes);
+
+      // Page 1: must deliver exactly 256 events, set hasMore=true, and return the
+      // exact frontier of events 1..256 (NOT the global tip at event 310!).
+      const page1 = await store.syncBinary({ knownHeads: [], fromEpoch: 1, limit: 256 });
+      expect(page1.events).toHaveLength(256);
+      expect(page1.hasMore).toBe(true);
+      expect(page1.events[0]!.deliverySequence).toBe(1);
+      expect(page1.events[255]!.deliverySequence).toBe(256);
+      const page1Heads = page1.headHashes.map(bytesToHex).sort();
+      expect(page1Heads).toEqual([bytesToHex(appendedHashes[99]!), bytesToHex(appendedHashes[255]!)].sort());
+      expect(page1Heads).not.toContain(bytesToHex(appendedHashes[309]!));
+
+      // Page 2: using page1's frontier heads must deliver the remaining 54 events
+      // (257..310) with zero skipped ancestors and reach the global heads.
+      const page2 = await store.syncBinary({
+        knownHeads: page1.headHashes,
+        fromEpoch: 1,
+        limit: 256,
+      });
+      expect(page2.events).toHaveLength(totalEvents - 256);
+      expect(page2.hasMore).toBe(false);
+      expect(page2.events[0]!.deliverySequence).toBe(257);
+      expect(page2.events.at(-1)!.deliverySequence).toBe(310);
+      expect(page2.headHashes.map(bytesToHex).sort()).toEqual(globalHeadHexes);
+
+      // Verify all 310 unique delivery sequences were received with zero gaps/duplicates.
+      const receivedSeqs = [...page1.events, ...page2.events].map((e) => e.deliverySequence);
+      expect(receivedSeqs).toEqual(Array.from({ length: totalEvents }, (_, idx) => idx + 1));
+
+      // Page 3: up-to-date sync takes the O(1) fast path (zero claim row reads).
+      const beforeUpToDate = readCounts.length;
+      const page3 = await store.syncBinary({
+        knownHeads: page2.headHashes,
+        fromEpoch: 1,
+        limit: 256,
+      });
+      expect(page3.events).toHaveLength(0);
+      expect(page3.hasMore).toBe(false);
+      expect(readCounts.length).toBe(beforeUpToDate);
     } finally {
       await store.close();
       fs.rmSync(dir, { recursive: true, force: true });
